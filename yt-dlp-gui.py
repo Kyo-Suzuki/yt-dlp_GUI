@@ -223,6 +223,7 @@ class YtDlpGUI:
  
         cmd = [
             'yt-dlp',
+            '--add-header', 'Origin:https://www.bilibili.com',
             '-f', fmt,
             '--merge-output-format', ext,
             '-o', output_tmpl,
