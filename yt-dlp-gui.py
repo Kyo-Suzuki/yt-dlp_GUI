@@ -5,208 +5,246 @@ import threading
 import os
 import sys
 import shutil
+import re
  
-# ===== 設定 =====
 DEFAULT_FORMAT = 'bestvideo*+bestaudio/best'
 DEFAULT_OUTPUT = os.path.join(os.path.expanduser('~'), 'Downloads')
+ 
+BG        = '#f5f5f0'
+CARD      = '#ffffff'
+BORDER    = '#e0ddd8'
+ACCENT    = '#2563eb'
+ACCENT_HV = '#1d4ed8'
+DANGER    = '#dc2626'
+SUCCESS   = '#16a34a'
+WARNING   = '#d97706'
+TEXT      = '#1a1a1a'
+SUBTEXT   = '#6b7280'
+ENTRY_BG  = '#fafaf8'
+PROG_BG   = '#e5e7eb'
+PROG_FG   = '#2563eb'
  
 class YtDlpGUI:
     def __init__(self, root):
         self.root = root
         self.root.title('yt-dlp ダウンローダー')
-        self.root.geometry('640x720')
+        self.root.geometry('660x740')
         self.root.resizable(True, True)
-        self.root.configure(bg='#1a1a2e')
- 
+        self.root.configure(bg=BG)
         self.process = None
         self.downloading = False
- 
         self._build_ui()
         self._check_ytdlp()
  
     def _build_ui(self):
-        bg = '#1a1a2e'
-        card = '#16213e'
-        accent = '#0f3460'
-        highlight = '#e94560'
-        text = '#eaeaea'
-        sub = '#a0a0b0'
-        entry_bg = '#0d1b2a'
- 
-        # タイトル
-        title_frame = tk.Frame(self.root, bg=bg)
-        title_frame.pack(fill='x', padx=20, pady=(18, 6))
-        tk.Label(title_frame, text='▶  yt-dlp GUI', font=('Consolas', 18, 'bold'),
-                 bg=bg, fg=highlight).pack(side='left')
-        self.status_dot = tk.Label(title_frame, text='●', font=('Consolas', 12),
-                                   bg=bg, fg='#44ff88')
-        self.status_dot.pack(side='right', padx=4)
-        self.status_label = tk.Label(title_frame, text='準備完了', font=('Consolas', 10),
-                                     bg=bg, fg=sub)
+        # ヘッダー
+        hdr = tk.Frame(self.root, bg=CARD)
+        hdr.pack(fill='x')
+        tk.Frame(hdr, bg=ACCENT, height=4).pack(fill='x')
+        hi = tk.Frame(hdr, bg=CARD)
+        hi.pack(fill='x', padx=20, pady=12)
+        tk.Label(hi, text='yt-dlp GUI', font=('Yu Gothic UI', 16, 'bold'),
+                 bg=CARD, fg=TEXT).pack(side='left')
+        self.status_label = tk.Label(hi, text='● 準備完了',
+                                     font=('Yu Gothic UI', 9), bg=CARD, fg=SUCCESS)
         self.status_label.pack(side='right')
  
-        sep = tk.Frame(self.root, bg=highlight, height=2)
-        sep.pack(fill='x', padx=20, pady=(0, 14))
+        # スクロールエリア
+        outer = tk.Frame(self.root, bg=BG)
+        outer.pack(fill='both', expand=True, padx=16, pady=12)
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0)
+        vsb = tk.Scrollbar(outer, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side='right', fill='y')
+        canvas.pack(side='left', fill='both', expand=True)
+        self.sf = tk.Frame(canvas, bg=BG)
+        wid = canvas.create_window((0,0), window=self.sf, anchor='nw')
+        self.sf.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>', lambda e: canvas.itemconfig(wid, width=e.width))
+        canvas.bind_all('<MouseWheel>', lambda e: canvas.yview_scroll(-1*(e.delta//120), 'units'))
+        f = self.sf
  
-        # メインカード
-        card_frame = tk.Frame(self.root, bg=card, bd=0, relief='flat')
-        card_frame.pack(fill='both', expand=True, padx=20, pady=(0, 10))
- 
-        inner = tk.Frame(card_frame, bg=card)
-        inner.pack(fill='both', expand=True, padx=16, pady=14)
- 
-        # URL入力
-        tk.Label(inner, text='URL', font=('Consolas', 10, 'bold'),
-                 bg=card, fg=sub).grid(row=0, column=0, sticky='w', pady=(0, 2))
+        # URL
+        self._lbl(f, 'URL')
         self.url_var = tk.StringVar()
-        url_entry = tk.Entry(inner, textvariable=self.url_var, font=('Consolas', 11),
-                             bg=entry_bg, fg=text, insertbackground=text,
-                             relief='flat', bd=6, width=52)
-        url_entry.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(0, 12), ipady=5)
-        url_entry.bind('<Return>', lambda e: self._start_download())
+        ue = tk.Entry(f, textvariable=self.url_var, font=('Consolas', 11),
+                      bg=ENTRY_BG, fg=TEXT, insertbackground=TEXT, relief='solid', bd=1)
+        ue.pack(fill='x', pady=(2,12), ipady=6)
+        ue.bind('<Return>', lambda e: self._start_download())
  
-        # フォーマット（日本語説明付き）
-        tk.Label(inner, text='画質・音質設定', font=('Consolas', 10, 'bold'),
-                 bg=card, fg=sub).grid(row=2, column=0, columnspan=2, sticky='w', pady=(0, 4))
- 
-        # プリセット定義: (コマンド値, 表示名, 説明)
+        # 画質設定
+        self._lbl(f, '画質・音質設定')
         self.fmt_presets = [
-            (
-                'bestvideo*+bestaudio/best',
-                '最高画質＋最高音質（おすすめ）',
-                '映像・音声それぞれ最高品質を選んで合成。サイト問わず基本はこれ。'
-            ),
-            (
-                'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]',
-                '最高画質＋最高音質（MP4限定）',
-                'MP4・M4A形式に絞って取得。互換性重視だがサイトによっては画質が落ちる。'
-            ),
-            (
-                'bestvideo[height<=1080]+bestaudio/best[height<=1080]',
-                '1080p以下の最高画質＋最高音質',
-                '4K等の超高解像度は除外。ファイルサイズを抑えたいときに。'
-            ),
-            (
-                'bestaudio/best',
-                '音声のみ（最高音質）',
-                '映像は不要で音楽・ラジオなどを保存したいとき。mp3/m4aに変換可。'
-            ),
+            ('bestvideo*+bestaudio/best',
+             '最高画質＋最高音質（おすすめ）',
+             '映像・音声それぞれ最高品質を選んで合成。サイト問わず基本はこれ。'),
+            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]',
+             '最高画質＋最高音質（MP4限定）',
+             'MP4・M4A形式に絞って取得。互換性重視だがサイトによっては画質が落ちる。'),
+            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]',
+             '1080p以下の最高画質＋最高音質',
+             '4K等の超高解像度は除外。ファイルサイズを抑えたいときに。'),
+            ('bestaudio/best',
+             '音声のみ（最高音質）',
+             '映像は不要で音楽・ラジオなどを保存したいとき。'),
         ]
- 
         self.fmt_var = tk.StringVar(value=self.fmt_presets[0][0])
-        self.fmt_frame = tk.Frame(inner, bg=card)
-        self.fmt_frame.grid(row=3, column=0, columnspan=2, sticky='ew', pady=(0, 10))
- 
-        for cmd_val, label, desc in self.fmt_presets:
-            row_f = tk.Frame(self.fmt_frame, bg=accent, pady=5, padx=8)
-            row_f.pack(fill='x', pady=2)
-            tk.Radiobutton(
-                row_f, text=label, variable=self.fmt_var, value=cmd_val,
-                bg=accent, fg=text, selectcolor='#1a1a2e',
-                activebackground=accent, activeforeground=highlight,
-                font=('Consolas', 10, 'bold'), cursor='hand2', anchor='w'
-            ).pack(fill='x')
-            tk.Label(
-                row_f, text=desc, bg=accent, fg=sub,
-                font=('Consolas', 9), anchor='w', wraplength=520, justify='left'
-            ).pack(fill='x', padx=(20, 0))
+        ff = tk.Frame(f, bg=BG)
+        ff.pack(fill='x', pady=(2,12))
+        for cv, lb, dc in self.fmt_presets:
+            r = tk.Frame(ff, bg=CARD, relief='solid', bd=1)
+            r.pack(fill='x', pady=2)
+            tk.Radiobutton(r, text=lb, variable=self.fmt_var, value=cv,
+                           bg=CARD, fg=TEXT, selectcolor=CARD,
+                           activebackground=CARD, activeforeground=ACCENT,
+                           font=('Yu Gothic UI', 10, 'bold'),
+                           cursor='hand2', anchor='w').pack(fill='x', padx=10, pady=(6,0))
+            tk.Label(r, text=dc, bg=CARD, fg=SUBTEXT,
+                     font=('Yu Gothic UI', 9), anchor='w', justify='left',
+                     wraplength=560).pack(fill='x', padx=26, pady=(0,6))
  
         # 出力形式
-        tk.Label(inner, text='出力形式', font=('Consolas', 10, 'bold'),
-                 bg=card, fg=sub).grid(row=4, column=0, sticky='w', pady=(0, 2))
+        self._lbl(f, '出力形式')
+        ef = tk.Frame(f, bg=BG)
+        ef.pack(fill='x', pady=(2,12))
         self.ext_var = tk.StringVar(value='mkv')
-        ext_frame = tk.Frame(inner, bg=card)
-        ext_frame.grid(row=5, column=0, columnspan=2, sticky='w', pady=(0, 12))
         for ext in ['mkv', 'mp4', 'webm', 'mp3', 'm4a']:
-            rb = tk.Radiobutton(ext_frame, text=ext, variable=self.ext_var, value=ext,
-                                bg=card, fg=text, selectcolor=accent,
-                                activebackground=card, activeforeground=highlight,
-                                font=('Consolas', 10), cursor='hand2')
-            rb.pack(side='left', padx=(0, 12))
+            tk.Radiobutton(ef, text=ext, variable=self.ext_var, value=ext,
+                           bg=BG, fg=TEXT, selectcolor=BG,
+                           activebackground=BG, activeforeground=ACCENT,
+                           font=('Consolas', 10), cursor='hand2').pack(side='left', padx=(0,12))
  
         # 保存先
-        tk.Label(inner, text='保存先', font=('Consolas', 10, 'bold'),
-                 bg=card, fg=sub).grid(row=6, column=0, sticky='w', pady=(0, 2))
-        dir_frame = tk.Frame(inner, bg=card)
-        dir_frame.grid(row=7, column=0, columnspan=2, sticky='ew', pady=(0, 14))
+        self._lbl(f, '保存先')
+        df = tk.Frame(f, bg=BG)
+        df.pack(fill='x', pady=(2,16))
         self.dir_var = tk.StringVar(value=DEFAULT_OUTPUT)
-        dir_entry = tk.Entry(dir_frame, textvariable=self.dir_var, font=('Consolas', 10),
-                             bg=entry_bg, fg=text, insertbackground=text,
-                             relief='flat', bd=6)
-        dir_entry.pack(side='left', fill='x', expand=True, ipady=4)
-        tk.Button(dir_frame, text='…', command=self._browse_dir,
-                  bg=accent, fg=text, relief='flat', font=('Consolas', 10),
-                  cursor='hand2', padx=8).pack(side='left', padx=(6, 0))
+        tk.Entry(df, textvariable=self.dir_var, font=('Yu Gothic UI', 10),
+                 bg=ENTRY_BG, fg=TEXT, insertbackground=TEXT,
+                 relief='solid', bd=1).pack(side='left', fill='x', expand=True, ipady=5)
+        tk.Button(df, text='…', command=self._browse_dir,
+                  bg=BORDER, fg=TEXT, relief='flat', font=('Yu Gothic UI', 10),
+                  cursor='hand2', padx=10).pack(side='left', padx=(6,0))
  
-        inner.columnconfigure(0, weight=1)
- 
-        # ダウンロードボタン
-        self.dl_btn = tk.Button(inner, text='⬇  ダウンロード開始',
+        # ボタン
+        self.dl_btn = tk.Button(f, text='⬇  ダウンロード開始',
                                 command=self._start_download,
-                                bg=highlight, fg='white',
-                                font=('Consolas', 13, 'bold'),
+                                bg=ACCENT, fg='white',
+                                font=('Yu Gothic UI', 13, 'bold'),
                                 relief='flat', cursor='hand2',
-                                activebackground='#c73652', activeforeground='white',
-                                pady=8)
-        self.dl_btn.grid(row=8, column=0, columnspan=2, sticky='ew', pady=(0, 8))
+                                activebackground=ACCENT_HV, activeforeground='white',
+                                pady=10)
+        self.dl_btn.pack(fill='x', pady=(0,6))
+        self.stop_btn = tk.Button(f, text='■  中止', command=self._stop_download,
+                                  bg=BORDER, fg=SUBTEXT, font=('Yu Gothic UI', 10),
+                                  relief='flat', cursor='hand2', state='disabled', pady=5)
+        self.stop_btn.pack(fill='x', pady=(0,14))
  
-        self.stop_btn = tk.Button(inner, text='■  中止',
-                                  command=self._stop_download,
-                                  bg='#333355', fg=sub,
-                                  font=('Consolas', 10),
-                                  relief='flat', cursor='hand2',
-                                  state='disabled', pady=4)
-        self.stop_btn.grid(row=9, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        # ===== 進捗カード =====
+        pc = tk.Frame(f, bg=CARD, relief='solid', bd=1)
+        pc.pack(fill='x', pady=(0,12))
+        pi = tk.Frame(pc, bg=CARD)
+        pi.pack(fill='x', padx=14, pady=10)
  
-        # ログ出力
-        log_label = tk.Label(card_frame, text='ログ', font=('Consolas', 9),
-                             bg=card, fg=sub)
-        log_label.pack(anchor='w', padx=16)
+        # パーセント＋フェーズ
+        pr = tk.Frame(pi, bg=CARD)
+        pr.pack(fill='x', pady=(0,8))
+        self.pct_label = tk.Label(pr, text='0 %',
+                                  font=('Yu Gothic UI', 24, 'bold'), bg=CARD, fg=TEXT)
+        self.pct_label.pack(side='left')
+        self.phase_label = tk.Label(pr, text='待機中',
+                                    font=('Yu Gothic UI', 9), bg=CARD, fg=SUBTEXT)
+        self.phase_label.pack(side='left', padx=(12,0), pady=(8,0))
  
-        log_frame = tk.Frame(card_frame, bg='#0a0f1e')
-        log_frame.pack(fill='both', expand=True, padx=16, pady=(0, 14))
+        # プログレスバー（Canvas自前）
+        self.prog_canvas = tk.Canvas(pi, height=16, bg=PROG_BG,
+                                     highlightthickness=0)
+        self.prog_canvas.pack(fill='x', pady=(0,8))
+        self.prog_bar = self.prog_canvas.create_rectangle(0, 0, 0, 16,
+                                                          fill=PROG_FG, width=0)
  
-        self.log_text = tk.Text(log_frame, font=('Consolas', 9), bg='#0a0f1e',
-                                fg='#88ffaa', insertbackground='white',
-                                relief='flat', bd=4, wrap='word', height=8)
-        scrollbar = tk.Scrollbar(log_frame, command=self.log_text.yview, bg=accent)
-        self.log_text.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side='right', fill='y')
+        # 詳細ラベル行
+        dr = tk.Frame(pi, bg=CARD)
+        dr.pack(fill='x')
+        self.size_label  = tk.Label(dr, text='サイズ: —',  font=('Consolas', 9), bg=CARD, fg=SUBTEXT)
+        self.speed_label = tk.Label(dr, text='速度: —',    font=('Consolas', 9), bg=CARD, fg=SUBTEXT)
+        self.eta_label   = tk.Label(dr, text='残り時間: —', font=('Consolas', 9), bg=CARD, fg=SUBTEXT)
+        self.size_label.pack(side='left')
+        self.speed_label.pack(side='left', padx=(20,0))
+        self.eta_label.pack(side='left', padx=(20,0))
+ 
+        # ログ
+        self._lbl(f, 'ログ')
+        lf = tk.Frame(f, bg='#1e1e1e', relief='solid', bd=1)
+        lf.pack(fill='both', expand=True, pady=(2,4))
+        self.log_text = tk.Text(lf, font=('Consolas', 9), bg='#1e1e1e', fg='#d4d4d4',
+                                insertbackground='white', relief='flat',
+                                bd=6, wrap='word', height=9, state='disabled')
+        sb = tk.Scrollbar(lf, command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=sb.set)
+        sb.pack(side='right', fill='y')
         self.log_text.pack(fill='both', expand=True)
  
-        # プログレスバー
-        style = ttk.Style()
-        style.theme_use('default')
-        style.configure('Red.Horizontal.TProgressbar',
-                        background=highlight, troughcolor='#0d1b2a', thickness=6)
-        self.progress = ttk.Progressbar(self.root, mode='indeterminate',
-                                         style='Red.Horizontal.TProgressbar')
-        self.progress.pack(fill='x', padx=20, pady=(0, 14))
- 
-    def _style_combobox(self, cb):
-        style = ttk.Style()
-        style.configure('TCombobox', fieldbackground='#0d1b2a',
-                        background='#0d1b2a', foreground='#eaeaea',
-                        selectbackground='#0f3460')
+    def _lbl(self, p, t):
+        tk.Label(p, text=t, font=('Yu Gothic UI', 9, 'bold'),
+                 bg=BG, fg=SUBTEXT).pack(anchor='w')
  
     def _browse_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get())
         if d:
             self.dir_var.set(d)
  
-    def _log(self, msg, color=None):
+    def _log(self, msg):
         self.log_text.configure(state='normal')
         self.log_text.insert('end', msg + '\n')
         self.log_text.see('end')
         self.log_text.configure(state='disabled')
  
+    def _set_status(self, text, color=SUCCESS):
+        self.status_label.configure(text=f'● {text}', fg=color)
+ 
     def _check_ytdlp(self):
         if shutil.which('yt-dlp') is None:
-            self._log('⚠ yt-dlp が見つかりません。pip install yt-dlp でインストールしてください。', 'red')
-            self.status_dot.configure(fg='#ff4444')
-            self.status_label.configure(text='yt-dlp 未検出')
+            self._log('⚠ yt-dlp が見つかりません。pip install yt-dlp でインストールしてください。')
+            self._set_status('yt-dlp 未検出', DANGER)
         else:
             self._log('✓ yt-dlp を検出しました。URLを入力してダウンロードできます。')
+ 
+    def _update_progress(self, pct, size='', speed='', eta='', phase=''):
+        self.pct_label.configure(text=f'{pct:.1f} %')
+        if phase:
+            self.phase_label.configure(text=phase)
+        w = self.prog_canvas.winfo_width()
+        if w > 1:
+            bar_w = int(w * pct / 100)
+            self.prog_canvas.coords(self.prog_bar, 0, 0, bar_w, 16)
+        if size:
+            self.size_label.configure(text=f'サイズ: {size}')
+        if speed:
+            self.speed_label.configure(text=f'速度: {speed}')
+        if eta:
+            self.eta_label.configure(text=f'残り時間: {eta}')
+ 
+    def _reset_progress(self):
+        self.pct_label.configure(text='0 %')
+        self.phase_label.configure(text='開始中…')
+        self.prog_canvas.coords(self.prog_bar, 0, 0, 0, 16)
+        self.size_label.configure(text='サイズ: —')
+        self.speed_label.configure(text='速度: —')
+        self.eta_label.configure(text='残り時間: —')
+ 
+    def _parse_progress(self, line):
+        # フル形式: 38.9% of 151.70MiB at 839.52KiB/s ETA 01:53
+        m = re.search(
+            r'\[download\]\s+([\d.]+)%\s+of\s+([\d.]+\s*\S+)\s+at\s+([\S]+)\s+ETA\s+(\S+)',
+            line)
+        if m:
+            return float(m.group(1)), m.group(2).strip(), m.group(3), m.group(4)
+        # パーセントのみ
+        m2 = re.search(r'\[download\]\s+([\d.]+)%', line)
+        if m2:
+            return float(m2.group(1)), '', '', ''
+        return None
  
     def _start_download(self):
         url = self.url_var.get().strip()
@@ -216,31 +254,29 @@ class YtDlpGUI:
         if self.downloading:
             return
  
-        fmt = self.fmt_var.get().strip() or DEFAULT_FORMAT
-        ext = self.ext_var.get()
+        fmt    = self.fmt_var.get().strip() or DEFAULT_FORMAT
+        ext    = self.ext_var.get()
         outdir = self.dir_var.get().strip() or DEFAULT_OUTPUT
-        output_tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
+        tmpl   = os.path.join(outdir, '%(title)s.%(ext)s')
  
         cmd = [
             'yt-dlp',
             '--add-header', 'Origin:https://www.bilibili.com',
+            '--newline',
             '-f', fmt,
             '--merge-output-format', ext,
-            '-o', output_tmpl,
+            '-o', tmpl,
             url
         ]
  
         self._log(f'\n▶ 開始: {url}')
-        self._log('$ ' + ' '.join(cmd))
         self.downloading = True
         self.dl_btn.configure(state='disabled', text='ダウンロード中…')
         self.stop_btn.configure(state='normal')
-        self.status_dot.configure(fg='#ffcc00')
-        self.status_label.configure(text='ダウンロード中')
-        self.progress.start(12)
+        self._set_status('ダウンロード中', WARNING)
+        self._reset_progress()
  
-        thread = threading.Thread(target=self._run, args=(cmd,), daemon=True)
-        thread.start()
+        threading.Thread(target=self._run, args=(cmd,), daemon=True).start()
  
     def _run(self, cmd):
         try:
@@ -249,10 +285,34 @@ class YtDlpGUI:
                 text=True, encoding='utf-8', errors='replace',
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
             )
+            phase = 'ダウンロード中'
             for line in self.process.stdout:
                 line = line.rstrip()
-                if line:
+                if not line:
+                    continue
+ 
+                # フェーズ判定
+                if '[download] Destination:' in line:
+                    name = line.split('Destination:')[-1].strip().lower()
+                    if any(x in name for x in ['.mp4', '.webm', '.m4v', 'video']):
+                        phase = '映像 ダウンロード中'
+                    elif any(x in name for x in ['.m4a', '.mp3', '.opus', 'audio']):
+                        phase = '音声 ダウンロード中'
+                    else:
+                        phase = 'ダウンロード中'
+                    self.root.after(0, self.phase_label.configure, {'text': phase})
+ 
+                if '[ffmpeg]' in line or 'Merging' in line:
+                    phase = 'マージ中（ffmpeg）'
+                    self.root.after(0, self._update_progress, 100, '', '', '', phase)
+ 
+                parsed = self._parse_progress(line)
+                if parsed:
+                    pct, size, speed, eta = parsed
+                    self.root.after(0, self._update_progress, pct, size, speed, eta, phase)
+                else:
                     self.root.after(0, self._log, line)
+ 
             self.process.wait()
             rc = self.process.returncode
             if rc == 0:
@@ -264,31 +324,28 @@ class YtDlpGUI:
             self.root.after(0, self._on_error, -1)
  
     def _on_success(self):
+        self._update_progress(100, phase='完了 ✓')
         self._log('✓ ダウンロード完了！')
-        self.status_dot.configure(fg='#44ff88')
-        self.status_label.configure(text='完了')
+        self._set_status('完了', SUCCESS)
         self._reset_ui()
         messagebox.showinfo('完了', 'ダウンロードが完了しました！')
  
     def _on_error(self, rc):
         self._log(f'✗ エラー (終了コード: {rc})')
-        self.status_dot.configure(fg='#ff4444')
-        self.status_label.configure(text='エラー')
+        self._set_status('エラー', DANGER)
         self._reset_ui()
  
     def _stop_download(self):
         if self.process:
             self.process.terminate()
             self._log('■ 中止しました。')
+        self._set_status('中止', SUBTEXT)
         self._reset_ui()
-        self.status_dot.configure(fg='#a0a0b0')
-        self.status_label.configure(text='中止')
  
     def _reset_ui(self):
         self.downloading = False
         self.dl_btn.configure(state='normal', text='⬇  ダウンロード開始')
         self.stop_btn.configure(state='disabled')
-        self.progress.stop()
  
  
 if __name__ == '__main__':
