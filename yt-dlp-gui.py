@@ -305,6 +305,7 @@ class DownloadWorker(QThread):
     log = Signal(str)
     finished = Signal(int)
     phase_changed = Signal(str)
+    video_index_changed = Signal(int, int) # index, total
 
     def __init__(self, cmd):
         super().__init__()
@@ -327,6 +328,14 @@ class DownloadWorker(QThread):
                     break
                 line = line.rstrip()
                 if not line:
+                    continue
+
+                # 動画の順番情報を解析
+                if '[download] Downloading video' in line:
+                    m = re.search(r'video (\d+) of (\d+)', line)
+                    if m:
+                        self.video_index_changed.emit(int(m.group(1)), int(m.group(2)))
+                    self.log.emit(line)
                     continue
 
                 # フェーズ判定
@@ -414,8 +423,9 @@ class YtDlpGUI(QMainWindow):
         
         self.start_time = 0
         self.worker = None
-        self.meta_worker = None 
-        self.ytdlp_bin = 'yt-dlp' # デフォルト
+        self.meta_worker = None
+        self.analysis_queue = []
+        self.current_analysis_idx = 0
         
         self._build_ui()
         self._check_ytdlp()
@@ -425,8 +435,7 @@ class YtDlpGUI(QMainWindow):
         clipboard = QApplication.clipboard()
         text = clipboard.text().strip()
         if text.startswith(('http://', 'https://')):
-            self.url_input.setText(text)
-            self.url_input.setCursorPosition(0) # カーソルをHomeに戻す
+            self.url_input.setPlainText(text)
             self._append_log(f'ℹ クリップボードからURLを自動入力しました: {text}')
 
     def _build_ui(self):
@@ -461,11 +470,12 @@ class YtDlpGUI(QMainWindow):
         top_layout.setSpacing(12)
 
         # URL
-        top_layout.addWidget(self._create_section_title('動画URL'))
-        self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...')
+        top_layout.addWidget(self._create_section_title('動画URL (複数入力時は改行区切り)'))
+        self.url_input = QTextEdit()
+        self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...\nhttps://www.youtube.com/watch?v=...')
+        self.url_input.setFixedHeight(80) # 約3〜4行分の高さ
+        self.url_input.setObjectName('UrlInput')
         self.url_input.textChanged.connect(self._reset_confirmation) # 変更でリセット
-        self.url_input.returnPressed.connect(self._start_download)
         top_layout.addWidget(self.url_input)
 
         # 品質設定 (タイル型)
@@ -686,43 +696,83 @@ class YtDlpGUI(QMainWindow):
         self._set_status('準備完了', COLORS['success'])
 
     def _start_analyze(self):
-        """動画情報の解析のみを行う"""
-        url = self.url_input.text().strip()
-        if not url or not url.startswith(('http://', 'https://')):
-            self._append_log('⚠ 有効なURLを入力してください。')
+        """入力されたすべてのURLを順番に解析する"""
+        urls = [u.strip() for u in self.url_input.toPlainText().splitlines() if u.strip()]
+        if not urls:
+            self._append_log('⚠ URLを入力してください。')
+            return
+            
+        self.analysis_queue = urls
+        self.current_analysis_idx = 0
+        
+        self.analyze_btn.setEnabled(False)
+        self.dl_btn.setEnabled(False)
+        self._process_analysis_queue()
+
+    def _process_analysis_queue(self):
+        """解析キューを一つずつ処理"""
+        if self.current_analysis_idx >= len(self.analysis_queue):
+            self._append_log("\n✅ すべての解析が完了しました。")
+            self.analyze_btn.setEnabled(True)
+            self.analyze_btn.setText("動画を分析する")
+            self.dl_btn.setEnabled(True)
+            self._set_status('準備完了', COLORS['success'])
             return
 
+        url = self.analysis_queue[self.current_analysis_idx]
         fmt_btn = self.fmt_group.checkedButton()
-        fmt_label = fmt_btn.findChild(QLabel, 'TileTitle').text()
         fmt_val = fmt_btn.property('value')
-        ext = self.ext_combo.currentText()
-        outdir = self.path_input.text().strip()
+        
+        prefix = f"[{self.current_analysis_idx + 1}/{len(self.analysis_queue)}] "
+        self._append_log(f"\n--- {prefix}動画を分析中... ---")
+        self.analyze_btn.setText(f"分析中 {self.current_analysis_idx + 1}/{len(self.analysis_queue)}")
+        self._set_status(f'分析中 {self.current_analysis_idx + 1}/{len(self.analysis_queue)}', COLORS['warning'])
 
-        self._append_log(f"\n--- 動画を分析中... ---")
-        self.analyze_btn.setEnabled(False)
-        self.analyze_btn.setText("分析中...")
-        self._set_status('分析中', COLORS['warning'])
-        
-        # UIリセット
-        self.prog_bar.setValue(0)
-        self.pct_label.setText('0%')
-        self.phase_label.setText('解析中')
-        
         self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
-        self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
-        self.meta_worker.error.connect(self._on_metadata_error)
+        # 解析完了時の接続を少し変更（引数を渡すため）
+        self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched_batch(data))
+        self.meta_worker.error.connect(self._on_metadata_error_batch)
         self.meta_worker.start()
 
+    def _on_metadata_fetched_batch(self, data):
+        self._append_log(f"✓ 解析完了")
+        self._append_log(f"タイトル: {data['title']}")
+        
+        vcodec = data.get('vcodec', 'none')
+        res_val = data.get('resolution', '不明')
+        abr = data.get('abr')
+        vbr = data.get('vbr')
+        fs = data.get('filesize_str', '不明')
+        ext = data.get('ext', '不明')
+        
+        if vcodec == 'none':
+            self._append_log(f"画質: なし (音声のみ)")
+            self._append_log(f"音質: {abr}kbps" if abr else "音質: なし")
+        else:
+            self._append_log(f"画質: {res_val} ({vbr}kbps)" if vbr else f"画質: {res_val}")
+            self._append_log(f"音質: {abr}kbps" if abr else "音質: なし")
+            
+        self._append_log(f"予測サイズ: {fs}")
+        self._append_log(f"ソース形式: {ext}")
+        self._append_log("-" * 30)
+        
+        # 次の解析へ
+        self.current_analysis_idx += 1
+        self._process_analysis_queue()
+
+    def _on_metadata_error_batch(self, err):
+        self._append_log(f"⚠ {err}")
+        # エラーでも次へ
+        self.current_analysis_idx += 1
+        self._process_analysis_queue()
+
     def _start_download(self):
-        url = self.url_input.text().strip()
-        if not url:
+        """全URLを一括で yt-dlp に渡してダウンロード開始"""
+        urls = [u.strip() for u in self.url_input.toPlainText().splitlines() if u.strip()]
+        if not urls:
+            self._append_log('⚠ URLを入力してください。')
             return
         
-        if not url.startswith(('http://', 'https://')):
-            self._append_log('⚠ 有効なURLではありません。')
-            self._set_status('URL不正', COLORS['danger'])
-            return
-
         fmt_btn = self.fmt_group.checkedButton()
         fmt_val = fmt_btn.property('value')
         ext = self.ext_combo.currentText()
@@ -733,38 +783,46 @@ class YtDlpGUI(QMainWindow):
         self.pct_label.setText('0%')
         self.phase_label.setText('開始準備中')
 
-        # 実行
+        # 実行コマンド構築
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
             self.ytdlp_bin,
             '--add-header', 'Origin:https://www.bilibili.com',
             '--newline',
-            '--no-mtime',  # ファイル時刻を投稿日ではなく現在時刻にする
+            '--no-mtime',
             '-f', fmt_val,
-            '-o', tmpl,
-            url
+            '-o', tmpl
         ]
         
-        # 音声のみの場合はマージではなく音声抽出・変換オプションを使用
+        # 全URLを追加
+        cmd.extend(urls)
+        
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
             cmd.extend(['--extract-audio', '--audio-format', ext])
         else:
             cmd.extend(['--merge-output-format', ext])
 
-        self._append_log(f'\n▶ ダウンロードを実行中...')
+        self._append_log(f'\n▶ ダウンロードを開始します ({len(urls)}件)')
         self.dl_btn.setEnabled(False)
         self.analyze_btn.setEnabled(False)
         self.dl_btn.setText('実行中...')
         self.stop_btn.setEnabled(True)
         self._set_status('ダウンロード中', COLORS['warning'])
         
-        self.start_time = time.time() # 計測開始
+        self.start_time = time.time()
         self.worker = DownloadWorker(cmd)
         self.worker.progress.connect(self._on_progress)
         self.worker.log.connect(self._append_log)
         self.worker.phase_changed.connect(lambda p: self.phase_label.setText(p))
+        self.worker.video_index_changed.connect(self._on_video_index_changed)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
+
+    def _on_video_index_changed(self, idx, total):
+        self.current_video_idx = idx
+        self.total_videos = total
+        prefix = f"[{idx}/{total}] "
+        self._set_status(f'{prefix}ダウンロード中', COLORS['warning'])
 
     def _on_metadata_fetched(self, data, url, fmt_label, ext, outdir):
         self._append_log(f"✓ 解析完了")
