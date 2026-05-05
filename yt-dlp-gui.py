@@ -194,6 +194,43 @@ QLabel#TileDesc {{
 DEFAULT_FORMAT = 'bestvideo*+bestaudio/best'
 DEFAULT_OUTPUT = os.path.join(os.path.expanduser('~'), 'Downloads')
 
+class MetadataWorker(QThread):
+    finished = Signal(dict)
+    error = Signal(str)
+
+    def __init__(self, url, fmt):
+        super().__init__()
+        self.url = url
+        self.fmt = fmt
+
+    def run(self):
+        try:
+            # タイトル、解像度、拡張子を取得
+            cmd = [
+                'yt-dlp',
+                '--print', '%(title)s',
+                '--print', '%(resolution)s',
+                '--print', '%(ext)s',
+                '--no-playlist',
+                '-f', self.fmt,
+                self.url
+            ]
+            res = subprocess.check_output(
+                cmd, text=True, encoding='cp932' if sys.platform == 'win32' else 'utf-8',
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
+            ).strip().split('\n')
+            
+            if len(res) >= 3:
+                self.finished.emit({
+                    'title': res[0],
+                    'resolution': res[1],
+                    'ext': res[2]
+                })
+            else:
+                self.error.emit('情報の取得に失敗しました')
+        except Exception as e:
+            self.error.emit(str(e))
+
 class DownloadWorker(QThread):
     progress = Signal(float, str, str, str, str)  # pct, size, speed, eta, phase
     log = Signal(str)
@@ -278,8 +315,9 @@ class YtDlpGUI(QMainWindow):
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
         self.settings = QSettings(config_path, QSettings.IniFormat)
         self.start_time = 0
-        self.is_confirmed = False # 確認フラグ
+        self.is_confirmed = False 
         self.worker = None
+        self.meta_worker = None # 解析用ワーカー
         self._build_ui()
         self._check_ytdlp()
         self._auto_paste_url()
@@ -547,18 +585,17 @@ class YtDlpGUI(QMainWindow):
         ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
 
-        # --- 1ステップ目: 概要表示 ---
+        # --- 1ステップ目: 概要表示 & 解析 ---
         if not self.is_confirmed:
-            self._append_log(f"\n--- ダウンロード概要の確認 ---")
-            self._append_log(f"対象: {url}")
-            self._append_log(f"設定: {fmt_label} ({ext})")
-            self._append_log(f"保存: {outdir}")
+            self._append_log(f"\n--- 動画を分析中... ---")
+            self.dl_btn.setEnabled(False)
+            self.dl_btn.setText("動画情報を取得中...")
+            self._set_status('分析中', COLORS['warning'])
             
-            self.pct_label.setText("READY")
-            self.phase_label.setText("準備完了：もう一度押すと開始")
-            self.dl_btn.setText("確認しました。ダウンロードを実行！")
-            self.dl_btn.setStyleSheet(f"background-color: {COLORS['success']};")
-            self.is_confirmed = True
+            self.meta_worker = MetadataWorker(url, fmt_val)
+            self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
+            self.meta_worker.error.connect(self._on_metadata_error)
+            self.meta_worker.start()
             return
 
         # --- 2ステップ目: 実行 ---
@@ -588,6 +625,38 @@ class YtDlpGUI(QMainWindow):
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
 
+    def _on_metadata_fetched(self, data, url, fmt_label, ext, outdir):
+        self._append_log(f"✓ 解析完了")
+        self._append_log(f"タイトル: {data['title']}")
+        self._append_log(f"具体的画質: {data['resolution']} ({data['ext']}形式)")
+        self._append_log(f"設定プリセット: {fmt_label} ({ext})")
+        self._append_log(f"保存先: {outdir}")
+        self._append_log(f"--------------------------")
+        self._append_log(f"準備完了。もう一度ボタンを押すとダウンロードを開始します。")
+        
+        # タイトルを短縮して表示
+        display_title = data['title']
+        if len(display_title) > 30:
+            display_title = display_title[:30] + "..."
+            
+        self.pct_label.setText(display_title)
+        self.pct_label.setStyleSheet("font-size: 18px; font-weight: bold;") # 文字サイズを少し抑える
+        self.phase_label.setText(f"{data['resolution']} 準備完了")
+        self.dl_btn.setEnabled(True)
+        self.dl_btn.setText("この内容でダウンロードを開始！")
+        self.dl_btn.setStyleSheet(f"background-color: {COLORS['success']};")
+        self._set_status('確認待ち', COLORS['success'])
+        self.is_confirmed = True
+
+    def _on_metadata_error(self, err):
+        self._append_log(f"⚠ 解析エラー: {err}")
+        self._append_log(f"直接ダウンロードを試みることは可能です。")
+        self.dl_btn.setEnabled(True)
+        self.dl_btn.setText("エラーを無視してダウンロード実行")
+        self.dl_btn.setStyleSheet(f"background-color: {COLORS['warning']};")
+        self._set_status('解析失敗', COLORS['warning'])
+        self.is_confirmed = True # エラーでも次で実行可能にする
+
     def _stop_download(self):
         if self.worker:
             self.worker.stop()
@@ -602,6 +671,7 @@ class YtDlpGUI(QMainWindow):
 
         self.prog_bar.setValue(int(pct))
         self.pct_label.setText(f'{pct:.1f}%')
+        self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;") # フォントサイズを戻す
         self.phase_label.setText(phase)
         if size: self.size_label.setText(f'サイズ: {fix_unit(size)}')
         if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
