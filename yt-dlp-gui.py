@@ -210,7 +210,8 @@ class DownloadWorker(QThread):
         try:
             self.process = subprocess.Popen(
                 self.cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding='utf-8', errors='replace',
+                text=True, encoding='cp932' if sys.platform == 'win32' else 'utf-8', 
+                errors='replace',
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
             )
             
@@ -465,18 +466,17 @@ class YtDlpGUI(QMainWindow):
             # 音声のみの設定
             formats = ['mp3', 'm4a', 'wav', 'flac', 'opus']
             self.ext_combo.addItems(formats)
-            if current_ext in formats:
-                self.ext_combo.setCurrentText(current_ext)
-            else:
-                self.ext_combo.setCurrentText('mp3')
+            self.ext_combo.setCurrentText(current_ext if current_ext in formats else 'mp3')
+        elif '[ext=mp4]' in selected_fmt:
+            # MP4互換設定
+            formats = ['mp4']
+            self.ext_combo.addItems(formats)
+            self.ext_combo.setCurrentText('mp4')
         else:
-            # 動画の設定
+            # 通常の動画設定
             formats = ['mp4', 'mkv', 'webm']
             self.ext_combo.addItems(formats)
-            if current_ext in formats:
-                self.ext_combo.setCurrentText(current_ext)
-            else:
-                self.ext_combo.setCurrentText('mp4')
+            self.ext_combo.setCurrentText(current_ext if current_ext in formats else 'mp4')
 
     def _browse_dir(self):
         d = QFileDialog.getExistingDirectory(self, '保存先を選択', self.path_input.text())
@@ -501,6 +501,11 @@ class YtDlpGUI(QMainWindow):
     def _start_download(self):
         url = self.url_input.text().strip()
         if not url:
+            return
+        
+        if not url.startswith(('http://', 'https://')):
+            self._append_log('⚠ 有効なURLではありません。http または https で始まるURLを入力してください。')
+            self._set_status('URL不正', COLORS['danger'])
             return
 
         fmt = self.fmt_group.checkedButton().property('value')
