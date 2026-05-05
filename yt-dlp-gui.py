@@ -1,15 +1,15 @@
 import sys
 import os
 import subprocess
-import threading
 import re
 import shutil
+import time
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
     QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox
 )
-from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QSettings
 from PySide6.QtGui import QFont, QIcon, QColor, QPalette
 
 # --- デザイン設定 ---
@@ -272,18 +272,23 @@ class YtDlpGUI(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('yt-dlp Pro GUI')
-        self.resize(720, 720)
+        self.resize(720, 870) # 150px拡張
         self.setStyleSheet(STYLE_SHEET)
+        # config.ini に保存する設定に変更
+        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
+        self.settings = QSettings(config_path, QSettings.IniFormat)
+        self.start_time = 0
         self.worker = None
         self._build_ui()
         self._check_ytdlp()
-        self._auto_paste_url() # 起動時にURLをチェック
+        self._auto_paste_url()
 
     def _auto_paste_url(self):
         clipboard = QApplication.clipboard()
         text = clipboard.text().strip()
         if text.startswith(('http://', 'https://')):
             self.url_input.setText(text)
+            self.url_input.setCursorPosition(0) # カーソルをHomeに戻す
             self._append_log(f'ℹ クリップボードからURLを自動入力しました: {text}')
 
     def _build_ui(self):
@@ -383,13 +388,21 @@ class YtDlpGUI(QMainWindow):
         s_v = QVBoxLayout()
         s_v.addWidget(self._create_section_title('保存先フォルダ'))
         path_layout = QHBoxLayout()
-        self.path_input = QLineEdit(DEFAULT_OUTPUT)
+        saved_path = self.settings.value('download_path', DEFAULT_OUTPUT)
+        self.path_input = QLineEdit(saved_path)
         self.path_input.setReadOnly(True)
+        
         browse_btn = QPushButton('選択')
         browse_btn.setObjectName('SecondaryButton')
         browse_btn.clicked.connect(self._browse_dir)
+        
+        open_btn = QPushButton('開く')
+        open_btn.setObjectName('SecondaryButton')
+        open_btn.clicked.connect(self._open_dir)
+        
         path_layout.addWidget(self.path_input)
         path_layout.addWidget(browse_btn)
+        path_layout.addWidget(open_btn)
         s_v.addLayout(path_layout)
         f_s_layout.addLayout(s_v, 1)
         top_layout.addLayout(f_s_layout)
@@ -482,6 +495,15 @@ class YtDlpGUI(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, '保存先を選択', self.path_input.text())
         if d:
             self.path_input.setText(d)
+            self.settings.setValue('download_path', d)
+
+    def _open_dir(self):
+        """保存先フォルダをエクスプローラーで開く"""
+        path = self.path_input.text()
+        if os.path.exists(path):
+            os.startfile(path)
+        else:
+            self._append_log(f'⚠ フォルダが見つかりません: {path}')
 
     def _check_ytdlp(self):
         if shutil.which('yt-dlp') is None:
@@ -529,6 +551,7 @@ class YtDlpGUI(QMainWindow):
         self.stop_btn.setEnabled(True)
         self._set_status('ダウンロード中', COLORS['warning'])
         
+        self.start_time = time.time() # 計測開始
         self.worker = DownloadWorker(cmd)
         self.worker.progress.connect(self._on_progress)
         self.worker.log.connect(self._append_log)
@@ -544,11 +567,15 @@ class YtDlpGUI(QMainWindow):
 
     @Slot(float, str, str, str, str)
     def _on_progress(self, pct, size, speed, eta, phase):
+        # MiB -> MB などの単位変換 (文字列置換で簡易対応)
+        def fix_unit(t):
+            return t.replace('MiB', 'MB').replace('KiB', 'KB').replace('GiB', 'GB')
+
         self.prog_bar.setValue(int(pct))
         self.pct_label.setText(f'{pct:.1f}%')
         self.phase_label.setText(phase)
-        if size: self.size_label.setText(f'サイズ: {size}')
-        if speed: self.speed_label.setText(f'速度: {speed}')
+        if size: self.size_label.setText(f'サイズ: {fix_unit(size)}')
+        if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
         if eta: self.eta_label.setText(f'残り: {eta}')
 
     @Slot(int)
@@ -558,8 +585,9 @@ class YtDlpGUI(QMainWindow):
         self.stop_btn.setEnabled(False)
         
         if rc == 0:
+            elapsed = time.time() - self.start_time
             self._set_status('完了', COLORS['success'])
-            self._append_log('✓ すべての処理が完了しました。')
+            self._append_log(f'✓ すべての処理が完了しました。 (所要時間: {elapsed:.1f}秒)')
             self.prog_bar.setValue(100)
             self.pct_label.setText('100%')
             self.phase_label.setText('完了')
