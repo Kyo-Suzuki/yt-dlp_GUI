@@ -207,44 +207,51 @@ class MetadataWorker(QThread):
 
     def run(self):
         try:
+            # JSON 形式で全情報を取得
             cmd = [
                 self.bin_path,
-                '--print', '%(title)s',
-                '--print', '%(resolution)s',
-                '--print', '%(ext)s',
+                '-j',
                 '--no-playlist',
                 '-f', self.fmt,
                 self.url
             ]
             
-            # check_output ではなく run を使い、標準エラー出力もキャプチャする
             process = subprocess.run(
                 cmd, capture_output=True, text=True, 
-                encoding='cp932' if sys.platform == 'win32' else 'utf-8',
-                errors='ignore', # 文字化けでクラッシュするのを防ぐ
+                encoding='utf-8', # JSON は通常 UTF-8
+                errors='ignore',
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
             )
             
-            if process.returncode != 0 and not process.stdout.strip():
-                # 完全に失敗し、標準出力に何もない場合
-                err_msg = process.stderr.strip() if process.stderr else "不明なエラーが発生しました"
-                self.error.emit(f"yt-dlp エラー:\n{err_msg}")
+            if process.returncode != 0 or not process.stdout.strip():
+                err_msg = process.stderr.strip() if process.stderr else "メタデータの取得に失敗しました"
+                self.error.emit(f"yt-dlp 解析エラー:\n{err_msg}")
                 return
 
-            # 警告(returncode 1)が出ても、標準出力にデータがあれば解析成功とみなす
-            res = process.stdout.strip().split('\n')
+            import json
+            info = json.loads(process.stdout.strip())
             
-            if len(res) >= 3:
-                self.finished.emit({
-                    'title': res[0],
-                    'resolution': res[1],
-                    'ext': res[2]
-                })
-            else:
-                self.error.emit('動画情報の抽出に失敗しました。\n(YouTubeの仕様変更、または非公開動画の可能性があります)')
-                
+            # 必要な情報を抽出 (YouTubeなどの結合形式にも対応)
+            # requested_formats がある場合はそこから詳細を取る
+            req_formats = info.get('requested_formats', [])
+            v_info = next((f for f in req_formats if f.get('vcodec') != 'none'), {})
+            a_info = next((f for f in req_formats if f.get('acodec') != 'none'), {})
+            
+            self.finished.emit({
+                'title': info.get('title', '不明'),
+                'resolution': info.get('resolution') or v_info.get('resolution') or 'audio only',
+                'ext': info.get('ext', '不明'),
+                'vcodec': info.get('vcodec') or v_info.get('vcodec') or 'none',
+                'acodec': info.get('acodec') or a_info.get('acodec') or 'none',
+                'abr': info.get('abr') or a_info.get('abr'),
+                'vbr': info.get('vbr') or v_info.get('vbr'),
+                'fps': info.get('fps') or v_info.get('fps'),
+                'filesize': info.get('filesize') or (float(v_info.get('filesize', 0)) + float(a_info.get('filesize', 0)) if (v_info.get('filesize') and a_info.get('filesize')) else None),
+                'filesize_approx': info.get('filesize_approx')
+            })
+            
         except Exception as e:
-            self.error.emit(f"システムエラー: {str(e)}")
+            self.error.emit(f"解析システムエラー: {str(e)}")
 
 class DownloadWorker(QThread):
     progress = Signal(float, str, str, str, str)  # pct, size, speed, eta, phase
@@ -651,6 +658,11 @@ class YtDlpGUI(QMainWindow):
         self.analyze_btn.setText("分析中...")
         self._set_status('分析中', COLORS['warning'])
         
+        # UIリセット
+        self.prog_bar.setValue(0)
+        self.pct_label.setText('0%')
+        self.phase_label.setText('解析中')
+        
         self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
         self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
         self.meta_worker.error.connect(self._on_metadata_error)
@@ -670,6 +682,11 @@ class YtDlpGUI(QMainWindow):
         fmt_val = fmt_btn.property('value')
         ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
+
+        # UIリセット
+        self.prog_bar.setValue(0)
+        self.pct_label.setText('0%')
+        self.phase_label.setText('開始準備中')
 
         # 実行
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
@@ -701,15 +718,57 @@ class YtDlpGUI(QMainWindow):
     def _on_metadata_fetched(self, data, url, fmt_label, ext, outdir):
         self._append_log(f"✓ 解析完了")
         self._append_log(f"タイトル: {data['title']}")
-        self._append_log(f"具体的画質: {data['resolution']} ({data['ext']}形式)")
-        self._append_log(f"設定プリセット: {fmt_label} ({ext})")
+        
+        vcodec = data.get('vcodec', 'none')
+        res_val = data.get('resolution', '不明')
+        abr = data.get('abr')
+        vbr = data.get('vbr')
+        fps = data.get('fps')
+        fs = data.get('filesize')
+        fsa = data.get('filesize_approx')
+        
+        # サイズの計算 (filesize がなければ filesize_approx を使用)
+        size_val = fs if (fs and fs != 'NA') else fsa
+        size_str = "不明"
+        if size_val and size_val != 'NA':
+            try:
+                s = float(size_val)
+                if s > 1024**3: size_str = f"{s/1024**3:.2f} GB"
+                elif s > 1024**2: size_str = f"{s/1024**2:.1f} MB"
+                else: size_str = f"{s/1024:.0f} KB"
+            except: pass
+
+        # 画質の判定
+        if vcodec == 'none' or res_val == 'audio only':
+            video_info = "なし (音声のみ)"
+            status_text = "音声のみ"
+        else:
+            fps_str = f" ({fps}fps)" if (fps and fps != 'NA') else ""
+            vbr_str = f" / vbr: {vbr}kbps" if (vbr and vbr != 'NA') else ""
+            video_info = f"{res_val}{fps_str}{vbr_str}"
+            status_text = res_val
+            
+        # 音質の判定
+        audio_info = "なし"
+        if abr and abr != 'NA':
+            audio_info = f"{abr}kbps"
+        
+        self._append_log(f"画質: {video_info}")
+        self._append_log(f"音質: {audio_info}")
+        self._append_log(f"予測サイズ: {size_str}")
+        self._append_log(f"ソース形式: {data['ext']}")
+        self._append_log(f"設定プリセット: {fmt_label} (出力:{ext})")
         self._append_log(f"保存先: {outdir}")
         self._append_log(f"--------------------------")
         self._append_log(f"準備完了。もう一度ボタンを押すとダウンロードを開始します。")
         
         self.pct_label.setText("0%")
         self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;")
-        self.phase_label.setText(f"{data['resolution']} 準備完了")
+        
+        # 画面中央の進捗エリアの表示
+        display_status = f"{abr}kbps" if (vcodec == 'none' or res_val == 'audio only') else res_val
+        self.phase_label.setText(f"{display_status} 準備完了")
+        
         self.analyze_btn.setEnabled(True)
         self.analyze_btn.setText("動画を分析する")
         self._set_status('確認完了', COLORS['success'])
