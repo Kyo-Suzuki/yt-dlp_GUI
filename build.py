@@ -59,12 +59,13 @@ def build():
     create_version_info()
     
     # 2. PyInstaller コマンド構築
-    # python -m PyInstaller を使用して、パスの問題を回避
+    vinfo_abs = os.path.abspath(os.path.join('build', 'version_info.txt'))
+    
     cmd = [
         sys.executable, '-m', 'PyInstaller',
         '--onefile',
         '--windowed',
-        '--version-file=build/version_info.txt',
+        f'--version-file={vinfo_abs}',
         '--specpath=build',
         '--workpath=build',
         '--name=yt-dlp-gui',
