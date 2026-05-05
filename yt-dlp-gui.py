@@ -399,7 +399,7 @@ class YtDlpGUI(QMainWindow):
             with open(v_path, 'r', encoding='utf-8') as f:
                 self.ver_info = json.load(f)
         except:
-            self.ver_info = {"version": "0.0.0", "description": "yt-dlp Pro GUI"}
+            self.ver_info = {"version": "0.0.0", "description": "yt-dlp GUI"}
 
         self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
         self.setWindowIcon(QIcon(resource_path('icon/icon.ico')))
@@ -441,12 +441,9 @@ class YtDlpGUI(QMainWindow):
         # --- Header ---
         header_layout = QHBoxLayout()
         header_v = QVBoxLayout()
-        title = QLabel('yt-dlp Pro')
+        title = QLabel(f"yt-dlp GUI v{self.ver_info['version']}")
         title.setObjectName('Header')
-        subtitle = QLabel('究極のビデオダウンローダー')
-        subtitle.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 12px;")
         header_v.addWidget(title)
-        header_v.addWidget(subtitle)
         header_layout.addLayout(header_v)
         
         self.status_badge = QLabel('● 準備完了')
