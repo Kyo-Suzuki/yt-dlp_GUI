@@ -363,8 +363,9 @@ class DownloadWorker(QThread):
             self.process.terminate()
 
     def _parse_progress(self, line):
+        # ~ (概算) や空白に対応した強化版正規表現
         m = re.search(
-            r'\[download\]\s+([\d.]+)%\s+of\s+([\d.]+\s*\S+)\s+at\s+([\S]+)\s+ETA\s+(\S+)',
+            r'\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([\d.]+\s*\S+)\s+at\s+([\S]+)\s+ETA\s+(\S+)',
             line)
         if m:
             return float(m.group(1)), m.group(2).strip(), m.group(3), m.group(4)
@@ -737,6 +738,7 @@ class YtDlpGUI(QMainWindow):
             self.ytdlp_bin,
             '--add-header', 'Origin:https://www.bilibili.com',
             '--newline',
+            '--no-mtime',  # ファイル時刻を投稿日ではなく現在時刻にする
             '-f', fmt_val,
             '-o', tmpl,
             url
