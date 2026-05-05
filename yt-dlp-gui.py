@@ -634,13 +634,8 @@ class YtDlpGUI(QMainWindow):
         self._append_log(f"--------------------------")
         self._append_log(f"準備完了。もう一度ボタンを押すとダウンロードを開始します。")
         
-        # タイトルを短縮して表示
-        display_title = data['title']
-        if len(display_title) > 30:
-            display_title = display_title[:30] + "..."
-            
-        self.pct_label.setText(display_title)
-        self.pct_label.setStyleSheet("font-size: 18px; font-weight: bold;") # 文字サイズを少し抑える
+        self.pct_label.setText("0%")
+        self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;")
         self.phase_label.setText(f"{data['resolution']} 準備完了")
         self.dl_btn.setEnabled(True)
         self.dl_btn.setText("この内容でダウンロードを開始！")
