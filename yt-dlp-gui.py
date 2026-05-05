@@ -199,8 +199,9 @@ class MetadataWorker(QThread):
     finished = Signal(dict)
     error = Signal(str)
 
-    def __init__(self, url, fmt):
+    def __init__(self, bin_path, url, fmt):
         super().__init__()
+        self.bin_path = bin_path
         self.url = url
         self.fmt = fmt
 
@@ -208,7 +209,7 @@ class MetadataWorker(QThread):
         try:
             # タイトル、解像度、拡張子を取得
             cmd = [
-                'yt-dlp',
+                self.bin_path,
                 '--print', '%(title)s',
                 '--print', '%(resolution)s',
                 '--print', '%(ext)s',
@@ -307,9 +308,17 @@ class DownloadWorker(QThread):
         return None
 
 def resource_path(relative_path):
-    """PyInstaller の一時フォルダまたは通常フォルダからパスを取得"""
+    """PyInstaller の一時フォルダ（内部リソース）からパスを取得"""
     if getattr(sys, 'frozen', False):
         base_path = sys._MEIPASS
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_path, relative_path)
+
+def app_path(relative_path):
+    """実行ファイル（.exe）と同じ階層の外部ファイルからパスを取得"""
+    if getattr(sys, 'frozen', False):
+        base_path = os.path.dirname(sys.executable)
     else:
         base_path = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_path, relative_path)
@@ -329,12 +338,16 @@ class YtDlpGUI(QMainWindow):
         self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
         self.resize(720, 870)
         self.setStyleSheet(STYLE_SHEET)
-        # config.ini に保存する設定に変更
-        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
+        
+        # config.ini に保存する設定に変更（実行ファイルと同じ階層）
+        config_path = app_path('config.ini')
         self.settings = QSettings(config_path, QSettings.IniFormat)
+        
         self.start_time = 0
         self.worker = None
-        self.meta_worker = None # 解析用ワーカー
+        self.meta_worker = None 
+        self.ytdlp_bin = 'yt-dlp' # デフォルト
+        
         self._build_ui()
         self._check_ytdlp()
         self._auto_paste_url()
@@ -579,11 +592,18 @@ class YtDlpGUI(QMainWindow):
             self._append_log(f'⚠ フォルダが見つかりません: {path}')
 
     def _check_ytdlp(self):
-        if shutil.which('yt-dlp') is None:
-            self._append_log('⚠ yt-dlp が見つかりません。pip install yt-dlp でインストールしてください。')
-            self._set_status('yt-dlp 未検出', COLORS['danger'])
+        # 実行ファイルと同じ階層にあるか、またはPATHが通っているかを確認
+        local_bin = app_path('yt-dlp.exe')
+        if os.path.exists(local_bin):
+            self.ytdlp_bin = local_bin
+        elif shutil.which('yt-dlp'):
+            self.ytdlp_bin = 'yt-dlp'
         else:
-            self._append_log('✓ yt-dlp を検出しました。')
+            self._append_log('✗ yt-dlp が見つかりません。アプリと同じフォルダに yt-dlp.exe を配置してください。')
+            self._set_status('エラー', COLORS['danger'])
+            return
+            
+        self._append_log(f'ℹ 使用バイナリ: {self.ytdlp_bin}')
 
     def _set_status(self, text, color):
         self.status_badge.setText(f'● {text}')
@@ -617,7 +637,7 @@ class YtDlpGUI(QMainWindow):
         self.analyze_btn.setText("分析中...")
         self._set_status('分析中', COLORS['warning'])
         
-        self.meta_worker = MetadataWorker(url, fmt_val)
+        self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
         self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
         self.meta_worker.error.connect(self._on_metadata_error)
         self.meta_worker.start()
@@ -640,7 +660,7 @@ class YtDlpGUI(QMainWindow):
         # 実行
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
-            'yt-dlp',
+            self.ytdlp_bin,
             '--add-header', 'Origin:https://www.bilibili.com',
             '--newline',
             '-f', fmt_val,
