@@ -306,13 +306,21 @@ class DownloadWorker(QThread):
             return float(m2.group(1)), '', '', ''
         return None
 
+def resource_path(relative_path):
+    """PyInstaller の一時フォルダまたは通常フォルダからパスを取得"""
+    if getattr(sys, 'frozen', False):
+        base_path = sys._MEIPASS
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_path, relative_path)
+
 class YtDlpGUI(QMainWindow):
     def __init__(self):
         super().__init__()
         
         # version.json から情報を読み込み
         try:
-            v_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'version.json')
+            v_path = resource_path('version.json')
             with open(v_path, 'r', encoding='utf-8') as f:
                 self.ver_info = json.load(f)
         except:

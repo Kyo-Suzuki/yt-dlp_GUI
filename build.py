@@ -65,6 +65,7 @@ def build():
         sys.executable, '-m', 'PyInstaller',
         '--onefile',
         '--windowed',
+        '--add-data=version.json;.',
         f'--version-file={vinfo_abs}',
         '--specpath=build',
         '--workpath=build',
