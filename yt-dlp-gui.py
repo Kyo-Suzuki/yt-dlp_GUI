@@ -231,23 +231,69 @@ class MetadataWorker(QThread):
             import json
             info = json.loads(process.stdout.strip())
             
-            # 必要な情報を抽出 (YouTubeなどの結合形式にも対応)
-            # requested_formats がある場合はそこから詳細を取る
+            # ストリームを種別ごとに厳格に分類
+            # 純粋な映像ストリーム: vcodec があり acodec が 'none'
+            # 純粋な音声ストリーム: acodec があり vcodec が 'none'
+            # 混在ストリーム (Bilibili等): 両方に値がある
             req_formats = info.get('requested_formats', [])
-            v_info = next((f for f in req_formats if f.get('vcodec') != 'none'), {})
-            a_info = next((f for f in req_formats if f.get('acodec') != 'none'), {})
             
+            def is_video_only(f):
+                return f.get('vcodec') not in (None, 'none') and f.get('acodec') in (None, 'none')
+            
+            def is_audio_only(f):
+                # YouTube では acodec が None になることがある (SABR問題)
+                # vcodec が 'none' なら音声ストリームと判定する
+                return f.get('vcodec') in (None, 'none')
+            
+            def is_mixed(f):
+                return f.get('vcodec') not in (None, 'none') and f.get('acodec') not in (None, 'none')
+
+            v_stream = next((f for f in req_formats if is_video_only(f)), None)
+            a_stream = next((f for f in req_formats if is_audio_only(f)), None)
+            mixed_stream = next((f for f in req_formats if is_mixed(f)), None)
+
+            # ビットレートを整数で取得するヘルパー
+            def get_int_bitrate(d, keys):
+                if not d: return None
+                for k in keys:
+                    val = d.get(k)
+                    if val and val != 'NA':
+                        try: return int(float(val))
+                        except: pass
+                return None
+
+            # DASH分離形式 (YouTube) の場合は各専用ストリームから取得
+            # 混在形式 (Bilibili等) の場合は混在ストリームから取得
+            if v_stream or a_stream:
+                # DASH形式
+                vbr = get_int_bitrate(v_stream, ['vbr', 'tbr'])
+                abr = get_int_bitrate(a_stream, ['abr', 'tbr'])
+                fps = (v_stream or {}).get('fps') or info.get('fps')
+                v_filesize = float((v_stream or {}).get('filesize', 0) or 0)
+                a_filesize = float((a_stream or {}).get('filesize', 0) or 0)
+                combined_size = (v_filesize + a_filesize) if (v_filesize or a_filesize) else None
+            else:
+                # 混在形式 (単一ストリーム)
+                vbr = get_int_bitrate(mixed_stream or info, ['vbr'])
+                abr = get_int_bitrate(mixed_stream or info, ['abr'])
+                fps = info.get('fps')
+                combined_size = info.get('filesize')
+
             self.finished.emit({
                 'title': info.get('title', '不明'),
-                'resolution': info.get('resolution') or v_info.get('resolution') or 'audio only',
+                'resolution': info.get('resolution') or (v_stream or {}).get('resolution') or 'audio only',
                 'ext': info.get('ext', '不明'),
-                'vcodec': info.get('vcodec') or v_info.get('vcodec') or 'none',
-                'acodec': info.get('acodec') or a_info.get('acodec') or 'none',
-                'abr': info.get('abr') or a_info.get('abr'),
-                'vbr': info.get('vbr') or v_info.get('vbr'),
-                'fps': info.get('fps') or v_info.get('fps'),
-                'filesize': info.get('filesize') or (float(v_info.get('filesize', 0)) + float(a_info.get('filesize', 0)) if (v_info.get('filesize') and a_info.get('filesize')) else None),
-                'filesize_approx': info.get('filesize_approx')
+                'vcodec': (v_stream or mixed_stream or {}).get('vcodec') or info.get('vcodec') or 'none',
+                'acodec': (a_stream or mixed_stream or {}).get('acodec') or info.get('acodec') or ('unknown' if a_stream else 'none'),
+                'abr': abr,
+                'has_audio': bool(a_stream or mixed_stream or info.get('acodec')),
+                'vbr': vbr,
+                'fps': fps,
+                'filesize': combined_size or info.get('filesize'),
+                'filesize_approx': info.get('filesize_approx') or (
+                    (float(info.get('tbr', 0)) * 1024 / 8) * float(info.get('duration', 0))
+                    if (info.get('tbr') and info.get('duration')) else None
+                )
             })
             
         except Exception as e:
@@ -749,9 +795,17 @@ class YtDlpGUI(QMainWindow):
             status_text = res_val
             
         # 音質の判定
+        acodec_val = data.get('acodec', 'none')
+        has_audio = data.get('has_audio', False)
         audio_info = "なし"
         if abr and abr != 'NA':
             audio_info = f"{abr}kbps"
+            if acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
+                audio_info += f" ({acodec_val})"
+        elif acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
+            audio_info = f"{acodec_val} (ビットレート情報なし)"
+        elif has_audio:
+            audio_info = "音声あり (詳細不明)"
         
         self._append_log(f"画質: {video_info}")
         self._append_log(f"音質: {audio_info}")
