@@ -8,7 +8,8 @@ import json
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
-    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox
+    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox,
+    QCheckBox
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSettings
 from PySide6.QtGui import QFont, QIcon, QColor, QPalette
@@ -199,11 +200,12 @@ class MetadataWorker(QThread):
     finished = Signal(dict)
     error = Signal(str)
 
-    def __init__(self, bin_path, url, fmt):
+    def __init__(self, bin_path, url, fmt, use_chrome_cookies=False):
         super().__init__()
         self.bin_path = bin_path
         self.url = url
         self.fmt = fmt
+        self.use_chrome_cookies = use_chrome_cookies
 
     def run(self):
         try:
@@ -212,9 +214,14 @@ class MetadataWorker(QThread):
                 self.bin_path,
                 '-j',
                 '--no-playlist',
+                '--add-header', 'Origin:https://www.bilibili.com',
                 '-f', self.fmt,
-                self.url
             ]
+            
+            if self.use_chrome_cookies:
+                cmd.extend(['--cookies-from-browser', 'chrome'])
+            
+            cmd.append(self.url)
             
             process = subprocess.run(
                 cmd, capture_output=True, text=True, 
@@ -546,7 +553,16 @@ class YtDlpGUI(QMainWindow):
         path_layout.addWidget(open_btn)
         s_v.addLayout(path_layout)
         f_s_layout.addLayout(s_v, 1)
-        top_layout.addLayout(f_s_layout) # 保存先エリアを復活
+
+        # クッキーチェックボックスを追加
+        self.cookie_check = QCheckBox('Chromeのクッキーを使用する (認証エラー回避用)')
+        self.cookie_check.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        saved_cookie = self.settings.value('use_chrome_cookies', 'false') == 'true'
+        self.cookie_check.setChecked(saved_cookie)
+        self.cookie_check.toggled.connect(lambda v: self.settings.setValue('use_chrome_cookies', 'true' if v else 'false'))
+        
+        top_layout.addLayout(f_s_layout)
+        top_layout.addWidget(self.cookie_check)
         
         # アクションボタンの設定
         btn_layout = QHBoxLayout()
@@ -707,7 +723,8 @@ class YtDlpGUI(QMainWindow):
         self.pct_label.setText('0%')
         self.phase_label.setText('解析中')
         
-        self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
+        use_cookie = self.cookie_check.isChecked()
+        self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val, use_cookie)
         self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
         self.meta_worker.error.connect(self._on_metadata_error)
         self.meta_worker.start()
@@ -740,9 +757,13 @@ class YtDlpGUI(QMainWindow):
             '--newline',
             '--no-mtime',  # ファイル時刻を投稿日ではなく現在時刻にする
             '-f', fmt_val,
-            '-o', tmpl,
-            url
+            '-o', tmpl
         ]
+        
+        if self.cookie_check.isChecked():
+            cmd.extend(['--cookies-from-browser', 'chrome'])
+            
+        cmd.append(url)
         
         # 音声のみの場合はマージではなく音声抽出・変換オプションを使用
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
