@@ -2,3 +2,6 @@ ffmpeg.exe
 ffprobe.exe
 yt-dlp.exe
 config.ini
+build/
+dist/
+*.spec

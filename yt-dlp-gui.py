@@ -4,6 +4,7 @@ import subprocess
 import re
 import shutil
 import time
+import json
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
@@ -308,8 +309,17 @@ class DownloadWorker(QThread):
 class YtDlpGUI(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('yt-dlp Pro GUI')
-        self.resize(720, 870) # 150px拡張
+        
+        # version.json から情報を読み込み
+        try:
+            v_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'version.json')
+            with open(v_path, 'r', encoding='utf-8') as f:
+                self.ver_info = json.load(f)
+        except:
+            self.ver_info = {"version": "0.0.0", "description": "yt-dlp Pro GUI"}
+
+        self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
+        self.resize(720, 870)
         self.setStyleSheet(STYLE_SHEET)
         # config.ini に保存する設定に変更
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
