@@ -7,7 +7,7 @@ import shutil
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
-    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea
+    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QFont, QIcon, QColor, QPalette
@@ -130,13 +130,30 @@ QTextEdit {{
     padding: 8px;
 }}
 
+QComboBox {{
+    background-color: {COLORS['input_bg']};
+    border: 1px solid {COLORS['border']};
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: {COLORS['text']};
+    font-size: 13px;
+}}
+
+QComboBox:focus {{
+    border: 2px solid {COLORS['primary']};
+}}
+
+QComboBox::drop-down {{
+    border: none;
+}}
+
 /* タイル型ラジオボタン */
 QRadioButton#SelectTile {{
     background-color: {COLORS['card']};
     border: 1px solid {COLORS['border']};
     border-radius: 10px;
-    padding: 10px;
-    spacing: 0px;
+    padding: 12px;
+    min-height: 50px;
 }}
 
 QRadioButton#SelectTile::indicator {{
@@ -155,16 +172,18 @@ QRadioButton#SelectTile:checked {{
 }}
 
 QLabel#TileTitle {{
-    font-weight: bold;
+    font-weight: 800;
     font-size: 13px;
     color: {COLORS['text']};
     background: transparent;
+    padding: 0px;
 }}
 
 QLabel#TileDesc {{
-    font-size: 11px;
+    font-size: 10px;
     color: {COLORS['subtext']};
     background: transparent;
+    padding: 0px;
 }}
 """
 
@@ -306,25 +325,29 @@ class YtDlpGUI(QMainWindow):
         
         for i, (val, label, desc) in enumerate(presets):
             tile = QRadioButton()
+            tile.setText("") # 文字を消してインジケーターも消す
             tile.setObjectName('SelectTile')
             tile.setProperty('value', val)
             tile.setCursor(Qt.PointingHandCursor)
             
             t_layout = QVBoxLayout(tile)
-            t_layout.setContentsMargins(10, 8, 10, 8)
-            t_layout.setSpacing(2)
+            t_layout.setContentsMargins(12, 8, 12, 8)
+            t_layout.setSpacing(1)
             
             t_title = QLabel(label)
             t_title.setObjectName('TileTitle')
+            t_title.setAttribute(Qt.WA_TransparentForMouseEvents)
+            
             t_desc = QLabel(desc)
             t_desc.setObjectName('TileDesc')
+            t_desc.setAttribute(Qt.WA_TransparentForMouseEvents)
             
-            t_layout.addWidget(t_title, 0, Qt.AlignCenter)
-            t_layout.addWidget(t_desc, 0, Qt.AlignCenter)
+            t_layout.addWidget(t_title)
+            t_layout.addWidget(t_desc)
             
             if i == 0: tile.setChecked(True)
             self.fmt_group.addButton(tile)
-            presets_layout.addWidget(tile, 1) # 均等に広げる
+            presets_layout.addWidget(tile, 1)
             
         top_layout.addLayout(presets_layout)
 
@@ -335,9 +358,10 @@ class YtDlpGUI(QMainWindow):
         # フォーマット
         f_v = QVBoxLayout()
         f_v.addWidget(self._create_section_title('出力形式'))
-        self.ext_input = QLineEdit('mkv')
-        self.ext_input.setFixedWidth(80)
-        f_v.addWidget(self.ext_input)
+        self.ext_combo = QComboBox()
+        self.ext_combo.addItems(['mkv', 'mp4', 'webm', 'mp3', 'm4a', 'wav'])
+        self.ext_combo.setFixedWidth(100)
+        f_v.addWidget(self.ext_combo)
         f_s_layout.addLayout(f_v)
         
         # 保存先
@@ -443,7 +467,7 @@ class YtDlpGUI(QMainWindow):
             return
 
         fmt = self.fmt_group.checkedButton().property('value')
-        ext = self.ext_input.text().strip()
+        ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
 
