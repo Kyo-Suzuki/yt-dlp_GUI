@@ -280,6 +280,21 @@ class MetadataWorker(QThread):
                 fps = info.get('fps')
                 combined_size = info.get('filesize')
 
+            # サイズ文字列の作成
+            fs = combined_size or info.get('filesize')
+            fsa = info.get('filesize_approx')
+            if not fsa and info.get('tbr') and info.get('duration'):
+                fsa = (float(info.get('tbr')) * 1024 / 8) * float(info.get('duration'))
+            
+            def format_size(s):
+                if not s: return None
+                for unit in ['B', 'KB', 'MB', 'GB']:
+                    if s < 1024: return f"{s:.1f}{unit}"
+                    s /= 1024
+                return f"{s:.1f}TB"
+
+            size_str = format_size(fs) if fs else (format_size(fsa) if fsa else "不明")
+
             self.finished.emit({
                 'title': info.get('title', '不明'),
                 'resolution': info.get('resolution') or (v_stream or {}).get('resolution') or 'audio only',
@@ -290,11 +305,9 @@ class MetadataWorker(QThread):
                 'has_audio': bool(a_stream or mixed_stream or info.get('acodec')),
                 'vbr': vbr,
                 'fps': fps,
-                'filesize': combined_size or info.get('filesize'),
-                'filesize_approx': info.get('filesize_approx') or (
-                    (float(info.get('tbr', 0)) * 1024 / 8) * float(info.get('duration', 0))
-                    if (info.get('tbr') and info.get('duration')) else None
-                )
+                'duration': info.get('duration'),
+                'filesize': fs,
+                'filesize_str': size_str
             })
             
         except Exception as e:
@@ -331,8 +344,8 @@ class DownloadWorker(QThread):
                     continue
 
                 # 動画の順番情報を解析
-                if '[download] Downloading video' in line:
-                    m = re.search(r'video (\d+) of (\d+)', line)
+                if '[download] Downloading' in line:
+                    m = re.search(r'(?:video|item)\s+(\d+)\s+of\s+(\d+)', line)
                     if m:
                         self.video_index_changed.emit(int(m.group(1)), int(m.group(2)))
                     self.log.emit(line)
@@ -426,6 +439,9 @@ class YtDlpGUI(QMainWindow):
         self.meta_worker = None
         self.analysis_queue = []
         self.current_analysis_idx = 0
+        self.download_queue = []
+        self.current_download_idx = 0
+        self.ytdlp_bin = 'yt-dlp' # デフォルト
         
         self._build_ui()
         self._check_ytdlp()
@@ -742,18 +758,34 @@ class YtDlpGUI(QMainWindow):
         res_val = data.get('resolution', '不明')
         abr = data.get('abr')
         vbr = data.get('vbr')
-        fs = data.get('filesize_str', '不明')
-        ext = data.get('ext', '不明')
+        fps = data.get('fps')
+        size_str = data.get('filesize_str', '不明')
         
-        if vcodec == 'none':
-            self._append_log(f"画質: なし (音声のみ)")
-            self._append_log(f"音質: {abr}kbps" if abr else "音質: なし")
+        # 画質の判定
+        if vcodec == 'none' or res_val == 'audio only':
+            video_info = "なし (音声のみ)"
         else:
-            self._append_log(f"画質: {res_val} ({vbr}kbps)" if vbr else f"画質: {res_val}")
-            self._append_log(f"音質: {abr}kbps" if abr else "音質: なし")
+            fps_str = f" ({fps}fps)" if (fps and fps != 'NA') else ""
+            vbr_str = f" / vbr: {vbr}kbps" if (vbr and vbr != 'NA') else ""
+            video_info = f"{res_val}{fps_str}{vbr_str}"
             
-        self._append_log(f"予測サイズ: {fs}")
-        self._append_log(f"ソース形式: {ext}")
+        # 音質の判定
+        acodec_val = data.get('acodec', 'none')
+        has_audio = data.get('has_audio', False)
+        audio_info = "なし"
+        if abr and abr != 'NA':
+            audio_info = f"{abr}kbps"
+            if acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
+                audio_info += f" ({acodec_val})"
+        elif acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
+            audio_info = f"{acodec_val} (ビットレート情報なし)"
+        elif has_audio:
+            audio_info = "音声あり (詳細不明)"
+        
+        self._append_log(f"画質: {video_info}")
+        self._append_log(f"音質: {audio_info}")
+        self._append_log(f"予測サイズ: {size_str}")
+        self._append_log(f"ソース形式: {data.get('ext', '不明')}")
         self._append_log("-" * 30)
         
         # 次の解析へ
@@ -767,22 +799,43 @@ class YtDlpGUI(QMainWindow):
         self._process_analysis_queue()
 
     def _start_download(self):
-        """全URLを一括で yt-dlp に渡してダウンロード開始"""
+        """全URLをキューに登録してダウンロード開始"""
         urls = [u.strip() for u in self.url_input.toPlainText().splitlines() if u.strip()]
         if not urls:
             self._append_log('⚠ URLを入力してください。')
             return
         
+        self.download_queue = urls
+        self.current_download_idx = 0
+        
+        self._append_log(f'\n▶ ダウンロードを開始します (全{len(urls)}件)')
+        self._execute_actual_download()
+
+    def _execute_actual_download(self):
+        """キュー内の現在のインデックスの動画をダウンロード実行"""
+        if self.current_download_idx >= len(self.download_queue):
+            self._append_log('\n✅ すべてのダウンロードが完了しました。')
+            self._set_status('すべて完了', COLORS['success'])
+            self.analyze_btn.setEnabled(True)
+            self.dl_btn.setEnabled(True)
+            self.dl_btn.setText('ダウンロード開始')
+            return
+
+        url = self.download_queue[self.current_download_idx]
         fmt_btn = self.fmt_group.checkedButton()
         fmt_val = fmt_btn.property('value')
         ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
 
-        # UIリセット
+        # UI状態更新
         self.prog_bar.setValue(0)
         self.pct_label.setText('0%')
-        self.phase_label.setText('開始準備中')
-
+        
+        # 本数表示の更新
+        self.current_video_idx = self.current_download_idx + 1
+        self.total_videos = len(self.download_queue)
+        prefix = f"[{self.current_video_idx}/{self.total_videos}] "
+        
         # 実行コマンド構築
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
@@ -791,30 +844,27 @@ class YtDlpGUI(QMainWindow):
             '--newline',
             '--no-mtime',
             '-f', fmt_val,
-            '-o', tmpl
+            '-o', tmpl,
+            url
         ]
-        
-        # 全URLを追加
-        cmd.extend(urls)
         
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
             cmd.extend(['--extract-audio', '--audio-format', ext])
         else:
             cmd.extend(['--merge-output-format', ext])
 
-        self._append_log(f'\n▶ ダウンロードを開始します ({len(urls)}件)')
+        self._append_log(f'\n▶ {prefix}ダウンロード実行中...')
         self.dl_btn.setEnabled(False)
         self.analyze_btn.setEnabled(False)
         self.dl_btn.setText('実行中...')
         self.stop_btn.setEnabled(True)
-        self._set_status('ダウンロード中', COLORS['warning'])
+        self._set_status(f'{prefix}ダウンロード中', COLORS['warning'])
         
         self.start_time = time.time()
         self.worker = DownloadWorker(cmd)
         self.worker.progress.connect(self._on_progress)
         self.worker.log.connect(self._append_log)
         self.worker.phase_changed.connect(lambda p: self.phase_label.setText(p))
-        self.worker.video_index_changed.connect(self._on_video_index_changed)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
 
@@ -911,28 +961,30 @@ class YtDlpGUI(QMainWindow):
         self.prog_bar.setValue(int(pct))
         self.pct_label.setText(f'{pct:.1f}%')
         self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;") # フォントサイズを戻す
-        self.phase_label.setText(phase)
+        
+        prefix = ""
+        if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
+            prefix = f"[{self.current_video_idx}/{self.total_videos}] "
+            
+        self.phase_label.setText(f"{prefix}{phase}")
         if size: self.size_label.setText(f'サイズ: {fix_unit(size)}')
         if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
         if eta: self.eta_label.setText(f'残り: {eta}')
 
     @Slot(int)
     def _on_finished(self, rc):
-        self.dl_btn.setEnabled(True)
-        self.analyze_btn.setEnabled(True)
-        self.dl_btn.setText('ダウンロード開始')
-        self.stop_btn.setEnabled(False)
-        
         if rc == 0:
             elapsed = time.time() - self.start_time
-            self._set_status('完了', COLORS['success'])
-            self._append_log(f'✓ すべての処理が完了しました。 (所要時間: {elapsed:.1f}秒)')
-            self.prog_bar.setValue(100)
-            self.pct_label.setText('100%')
-            self.phase_label.setText('完了')
+            self._append_log(f'✓ 処理完了しました。 (所要時間: {elapsed:.1f}秒)')
+            
+            # 次の動画へ（キュー処理）
+            self.current_download_idx += 1
+            self._execute_actual_download()
         else:
-            self._set_status('エラー', COLORS['danger'])
             self._append_log(f'✗ エラーが発生しました (コード: {rc})')
+            # エラーでも次の動画へ進む
+            self.current_download_idx += 1
+            self._execute_actual_download()
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
