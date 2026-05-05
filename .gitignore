@@ -5,3 +5,4 @@ config.ini
 build/
 dist/
 *.spec
+*.exe

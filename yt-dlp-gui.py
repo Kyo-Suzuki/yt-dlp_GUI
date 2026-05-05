@@ -336,6 +336,7 @@ class YtDlpGUI(QMainWindow):
             self.ver_info = {"version": "0.0.0", "description": "yt-dlp Pro GUI"}
 
         self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
+        self.setWindowIcon(QIcon(resource_path('icon/icon.ico')))
         self.resize(720, 870)
         self.setStyleSheet(STYLE_SHEET)
         

@@ -61,12 +61,15 @@ def build():
     # 2. PyInstaller コマンド構築
     vinfo_abs = os.path.abspath(os.path.join('build', 'version_info.txt'))
     vjson_abs = os.path.abspath('version.json')
+    vicon_abs = os.path.abspath(os.path.join('icon', 'icon.ico'))
     
     cmd = [
         sys.executable, '-m', 'PyInstaller',
         '--onefile',
         '--windowed',
+        f'--icon={vicon_abs}',
         f'--add-data={vjson_abs};.',
+        f'--add-data=icon;icon',
         f'--version-file={vinfo_abs}',
         '--specpath=build',
         '--workpath=build',
