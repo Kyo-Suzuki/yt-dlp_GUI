@@ -71,6 +71,7 @@ def build():
         f'--add-data={vjson_abs};.',
         f'--add-data={os.path.abspath("icon")};icon',
         f'--version-file={vinfo_abs}',
+        '--distpath=dist/yt-dlp_gui',
         '--specpath=build',
         '--workpath=build',
         '--name=yt-dlp_gui',
@@ -81,7 +82,7 @@ def build():
     print(f"Building version {json.load(open('version.json'))['version']}...")
     try:
         subprocess.run(cmd, check=True)
-        print("\nBuild successful! Check the 'dist' folder.")
+        print("\nBuild successful! Check the 'dist/yt-dlp_gui' folder.")
     except subprocess.CalledProcessError:
         print("\nBuild failed. Make sure pyinstaller is installed.")
 

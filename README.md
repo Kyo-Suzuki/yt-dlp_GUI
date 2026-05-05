@@ -72,7 +72,7 @@ yt-dlp_GUI/
    ```bash
    python build.py
    ```
-3. `dist/` フォルダの中に `yt-dlp_gui.exe` が生成されます。
+3. `dist/yt-dlp_gui/` フォルダの中に `yt-dlp_gui.exe` が生成されます。
    - ※ビルド時、アイコンや `version.json` は自動的に exe 内部にパッケージング（同梱）されます。
 
 ---
