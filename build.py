@@ -59,10 +59,9 @@ def build():
     create_version_info()
     
     # 2. PyInstaller コマンド構築
-    # --specpath: specファイルの出力先を指定
-    # --workpath: 一時ファイルの出力先を指定
+    # python -m PyInstaller を使用して、パスの問題を回避
     cmd = [
-        'pyinstaller',
+        sys.executable, '-m', 'PyInstaller',
         '--onefile',
         '--windowed',
         '--version-file=build/version_info.txt',
