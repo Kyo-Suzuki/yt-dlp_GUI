@@ -2,8 +2,10 @@ from PIL import Image
 import os
 
 def convert_to_ico():
-    input_png = 'icon.png'
-    output_ico = 'icon.ico'
+    # スクリプトがある場所を基準にする
+    icon_dir = os.path.dirname(os.path.abspath(__file__))
+    input_png = os.path.join(icon_dir, 'icon.png')
+    output_ico = os.path.join(icon_dir, 'icon.ico')
     
     if not os.path.exists(input_png):
         print(f"Error: {input_png} not found.")
