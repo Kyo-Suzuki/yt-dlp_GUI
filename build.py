@@ -73,7 +73,7 @@ def build():
         f'--version-file={vinfo_abs}',
         '--specpath=build',
         '--workpath=build',
-        '--name=yt-dlp-gui',
+        '--name=yt-dlp_gui',
         '--clean',
         'yt-dlp-gui.py'
     ]
