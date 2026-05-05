@@ -741,10 +741,15 @@ class YtDlpGUI(QMainWindow):
             '--add-header', 'Origin:https://www.bilibili.com',
             '--newline',
             '-f', fmt_val,
-            '--merge-output-format', ext,
             '-o', tmpl,
             url
         ]
+        
+        # 音声のみの場合はマージではなく音声抽出・変換オプションを使用
+        if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
+            cmd.extend(['--extract-audio', '--audio-format', ext])
+        else:
+            cmd.extend(['--merge-output-format', ext])
 
         self._append_log(f'\n▶ ダウンロードを実行中...')
         self.dl_btn.setEnabled(False)
