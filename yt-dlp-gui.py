@@ -44,28 +44,27 @@ QLabel {{
 }}
 
 QLabel#Header {{
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 800;
     color: {COLORS['primary']};
-    margin-bottom: 2px;
 }}
 
 QLabel#SectionTitle {{
-    font-size: 13px;
+    font-size: 12px;
     font-weight: bold;
     color: {COLORS['text']};
     padding-left: 8px;
     border-left: 4px solid {COLORS['primary']};
-    margin-top: 10px;
-    margin-bottom: 4px;
+    margin-top: 4px;
+    margin-bottom: 2px;
 }}
 
 QLabel#StatusBadge {{
     background-color: {COLORS['card']};
     border: 1px solid {COLORS['border']};
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-size: 11px;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
     font-weight: bold;
 }}
 
@@ -73,9 +72,9 @@ QLineEdit {{
     background-color: {COLORS['input_bg']};
     border: 1px solid {COLORS['border']};
     border-radius: 8px;
-    padding: 10px;
+    padding: 8px;
     color: {COLORS['text']};
-    font-size: 14px;
+    font-size: 13px;
 }}
 
 QLineEdit:focus {{
@@ -88,8 +87,8 @@ QPushButton#PrimaryButton {{
     color: white;
     border-radius: 8px;
     font-weight: bold;
-    font-size: 15px;
-    padding: 14px;
+    font-size: 14px;
+    padding: 12px;
     border: none;
 }}
 
@@ -97,59 +96,75 @@ QPushButton#PrimaryButton:hover {{
     background-color: {COLORS['primary_hover']};
 }}
 
-QPushButton#PrimaryButton:disabled {{
-    background-color: {COLORS['border']};
-    color: {COLORS['subtext']};
-}}
-
 QPushButton#SecondaryButton {{
     background-color: {COLORS['card']};
     color: {COLORS['text']};
     border: 1px solid {COLORS['border']};
     border-radius: 8px;
-    padding: 8px 16px;
+    padding: 6px 12px;
+    font-size: 12px;
     font-weight: 600;
-}}
-
-QPushButton#SecondaryButton:hover {{
-    background-color: {COLORS['input_bg']};
-    border-color: {COLORS['subtext']};
 }}
 
 QProgressBar {{
     background-color: {COLORS['input_bg']};
     border: 1px solid {COLORS['border']};
-    border-radius: 6px;
+    border-radius: 5px;
     text-align: center;
-    height: 14px;
+    height: 10px;
     color: transparent;
 }}
 
 QProgressBar::chunk {{
     background-color: {COLORS['primary']};
-    border-radius: 5px;
+    border-radius: 4px;
 }}
 
 QTextEdit {{
-    background-color: {COLORS['input_bg']};
+    background-color: {COLORS['card']};
     border: 1px solid {COLORS['border']};
     border-radius: 8px;
     color: {COLORS['text']};
     font-family: 'Consolas', monospace;
-    font-size: 12px;
+    font-size: 11px;
+    padding: 8px;
+}}
+
+/* タイル型ラジオボタン */
+QRadioButton#SelectTile {{
+    background-color: {COLORS['card']};
+    border: 1px solid {COLORS['border']};
+    border-radius: 10px;
     padding: 10px;
+    spacing: 0px;
 }}
 
-QRadioButton {{
+QRadioButton#SelectTile::indicator {{
+    width: 0px;
+    height: 0px;
+}}
+
+QRadioButton#SelectTile:hover {{
+    background-color: {COLORS['input_bg']};
+    border-color: {COLORS['subtext']};
+}}
+
+QRadioButton#SelectTile:checked {{
+    background-color: #EFF6FF;
+    border: 2px solid {COLORS['primary']};
+}}
+
+QLabel#TileTitle {{
+    font-weight: bold;
+    font-size: 13px;
     color: {COLORS['text']};
-    font-size: 14px;
-    font-weight: 500;
-    spacing: 10px;
+    background: transparent;
 }}
 
-QRadioButton::indicator {{
-    width: 20px;
-    height: 20px;
+QLabel#TileDesc {{
+    font-size: 11px;
+    color: {COLORS['subtext']};
+    background: transparent;
 }}
 """
 
@@ -233,7 +248,7 @@ class YtDlpGUI(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('yt-dlp Pro GUI')
-        self.resize(720, 850)
+        self.resize(720, 720)
         self.setStyleSheet(STYLE_SHEET)
         self.worker = None
         self._build_ui()
@@ -242,17 +257,17 @@ class YtDlpGUI(QMainWindow):
     def _build_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(30, 30, 30, 30)
-        layout.setSpacing(20)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(20, 20, 20, 20)
+        main_layout.setSpacing(12)
 
-        # ヘッダー
+        # --- Header ---
         header_layout = QHBoxLayout()
         header_v = QVBoxLayout()
         title = QLabel('yt-dlp Pro')
         title.setObjectName('Header')
         subtitle = QLabel('究極のビデオダウンローダー')
-        subtitle.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 14px;")
+        subtitle.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 12px;")
         header_v.addWidget(title)
         header_v.addWidget(subtitle)
         header_layout.addLayout(header_v)
@@ -261,65 +276,67 @@ class YtDlpGUI(QMainWindow):
         self.status_badge.setObjectName('StatusBadge')
         self.status_badge.setStyleSheet(f"color: {COLORS['success']};")
         header_layout.addWidget(self.status_badge, 0, Qt.AlignTop | Qt.AlignRight)
-        layout.addLayout(header_layout)
+        main_layout.addLayout(header_layout)
 
-        # スクロールエリア
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet("background: transparent;")
-        
-        scroll_content = QWidget()
-        scroll_content.setStyleSheet("background: transparent;")
-        self.scroll_layout = QVBoxLayout(scroll_content)
-        self.scroll_layout.setSpacing(20)
-        self.scroll_layout.setContentsMargins(0, 0, 10, 0)
+        # --- 上部固定エリア ---
+        top_container = QWidget()
+        top_layout = QVBoxLayout(top_container)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(12)
 
-        # URL カード
-        self.scroll_layout.addWidget(self._create_section_title('動画URL'))
-        url_card = self._create_card()
-        url_layout = QVBoxLayout(url_card)
+        # URL
+        top_layout.addWidget(self._create_section_title('動画URL'))
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...')
         self.url_input.returnPressed.connect(self._start_download)
-        url_layout.addWidget(self.url_input)
-        self.scroll_layout.addWidget(url_card)
+        top_layout.addWidget(self.url_input)
 
-        # 設定カード
-        self.scroll_layout.addWidget(self._create_section_title('品質設定'))
-        config_card = self._create_card()
-        config_layout = QVBoxLayout(config_card)
-        
+        # 品質設定 (タイル型)
+        top_layout.addWidget(self._create_section_title('品質設定'))
+        presets_layout = QHBoxLayout()
+        presets_layout.setSpacing(10)
         self.fmt_group = QButtonGroup(self)
+        
         presets = [
-            ('bestvideo*+bestaudio/best', '最高画質 (Recommended)', '最も高解像度な映像と音声を自動選択'),
-            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4 互換優先', '再生互換性の高いMP4形式で保存'),
-            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', '1080p フルHD', 'データ量を抑えつつ高画質を維持'),
-            ('bestaudio/best', '音声のみ抽出', '音楽やラジオの保存に最適')
+            ('bestvideo*+bestaudio/best', '最高画質', 'Recommended'),
+            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4 互換', 'Compatibility'),
+            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', '1080p', 'Standard HD'),
+            ('bestaudio/best', '音声のみ', 'Audio Only')
         ]
         
         for i, (val, label, desc) in enumerate(presets):
-            rb = QRadioButton(label)
-            rb.setProperty('value', val)
-            if i == 0: rb.setChecked(True)
-            self.fmt_group.addButton(rb)
+            tile = QRadioButton()
+            tile.setObjectName('SelectTile')
+            tile.setProperty('value', val)
+            tile.setCursor(Qt.PointingHandCursor)
             
-            desc_lbl = QLabel(desc)
-            desc_lbl.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 12px; margin-left: 26px; margin-bottom: 8px;")
+            t_layout = QVBoxLayout(tile)
+            t_layout.setContentsMargins(10, 8, 10, 8)
+            t_layout.setSpacing(2)
             
-            config_layout.addWidget(rb)
-            config_layout.addWidget(desc_lbl)
-
-        self.scroll_layout.addWidget(config_card)
+            t_title = QLabel(label)
+            t_title.setObjectName('TileTitle')
+            t_desc = QLabel(desc)
+            t_desc.setObjectName('TileDesc')
+            
+            t_layout.addWidget(t_title, 0, Qt.AlignCenter)
+            t_layout.addWidget(t_desc, 0, Qt.AlignCenter)
+            
+            if i == 0: tile.setChecked(True)
+            self.fmt_group.addButton(tile)
+            presets_layout.addWidget(tile, 1) # 均等に広げる
+            
+        top_layout.addLayout(presets_layout)
 
         # フォーマット & 保存先
         f_s_layout = QHBoxLayout()
+        f_s_layout.setSpacing(15)
         
         # フォーマット
         f_v = QVBoxLayout()
         f_v.addWidget(self._create_section_title('出力形式'))
         self.ext_input = QLineEdit('mkv')
-        self.ext_input.setFixedWidth(120)
+        self.ext_input.setFixedWidth(80)
         f_v.addWidget(self.ext_input)
         f_s_layout.addLayout(f_v)
         
@@ -336,26 +353,26 @@ class YtDlpGUI(QMainWindow):
         path_layout.addWidget(browse_btn)
         s_v.addLayout(path_layout)
         f_s_layout.addLayout(s_v, 1)
-        
-        self.scroll_layout.addLayout(f_s_layout)
+        top_layout.addLayout(f_s_layout)
 
         # アクションボタン
         self.dl_btn = QPushButton('ダウンロードを開始する')
         self.dl_btn.setObjectName('PrimaryButton')
         self.dl_btn.clicked.connect(self._start_download)
         self.dl_btn.setCursor(Qt.PointingHandCursor)
-        self.scroll_layout.addWidget(self.dl_btn)
+        top_layout.addWidget(self.dl_btn)
 
-        # 進捗カード
-        self.scroll_layout.addWidget(self._create_section_title('ダウンロード進捗'))
+        # 進捗
         self.prog_card = self._create_card()
         prog_layout = QVBoxLayout(self.prog_card)
+        prog_layout.setContentsMargins(15, 12, 15, 12)
+        prog_layout.setSpacing(8)
         
         prog_header = QHBoxLayout()
         self.pct_label = QLabel('0%')
-        self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;")
+        self.pct_label.setStyleSheet("font-size: 24px; font-weight: bold;")
         self.phase_label = QLabel('待機中')
-        self.phase_label.setStyleSheet(f"color: {COLORS['subtext']}; margin-top: 8px;")
+        self.phase_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 12px;")
         prog_header.addWidget(self.pct_label)
         prog_header.addStretch()
         prog_header.addWidget(self.phase_label, 0, Qt.AlignBottom)
@@ -369,28 +386,26 @@ class YtDlpGUI(QMainWindow):
         self.speed_label = QLabel('速度: -')
         self.eta_label = QLabel('残り: -')
         for l in [self.size_label, self.speed_label, self.eta_label]:
-            l.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 12px;")
+            l.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
             info_layout.addWidget(l)
         prog_layout.addLayout(info_layout)
-        
-        self.stop_btn = QPushButton('中止')
+        top_layout.addWidget(self.prog_card)
+
+        # 中止ボタン (アクションボタンの下に配置)
+        self.stop_btn = QPushButton('ダウンロードを中止')
         self.stop_btn.setObjectName('SecondaryButton')
-        self.stop_btn.setStyleSheet(f"color: {COLORS['danger']}; border-color: {COLORS['danger']};")
+        self.stop_btn.setStyleSheet(f"color: {COLORS['danger']}; border-color: {COLORS['border']};")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._stop_download)
-        prog_layout.addWidget(self.stop_btn)
-        
-        self.scroll_layout.addWidget(self.prog_card)
+        top_layout.addWidget(self.stop_btn)
 
-        # ログ
-        self.scroll_layout.addWidget(self._create_section_title('詳細ログ'))
+        main_layout.addWidget(top_container)
+
+        # --- 伸縮エリア (ログ) ---
+        main_layout.addWidget(self._create_section_title('詳細ログ'))
         self.log_output = QTextEdit()
         self.log_output.setReadOnly(True)
-        self.log_output.setMinimumHeight(150)
-        self.scroll_layout.addWidget(self.log_output)
-
-        scroll.setWidget(scroll_content)
-        layout.addWidget(scroll)
+        main_layout.addWidget(self.log_output, 1) # stretch=1
 
     def _create_card(self):
         card = QFrame()
