@@ -14,16 +14,16 @@ from PySide6.QtGui import QFont, QIcon, QColor, QPalette
 
 # --- デザイン設定 ---
 COLORS = {
-    'bg': '#F8FAFC',
+    'bg': '#E2E8F0',        # 少し深みのあるグレーに変更
     'card': '#FFFFFF',
-    'border': '#E2E8F0',
+    'border': '#CBD5E0',    # ボーダーを少し濃く
     'text': '#1E293B',
-    'subtext': '#64748B',
-    'primary': '#3B82F6',
-    'primary_hover': '#2563EB',
-    'danger': '#EF4444',
-    'success': '#10B981',
-    'warning': '#F59E0B',
+    'subtext': '#475569',   # サブテキストを少し濃くして読みやすく
+    'primary': '#2563EB',   # 少し濃いめのブルー
+    'primary_hover': '#1D4ED8',
+    'danger': '#DC2626',
+    'success': '#059669',
+    'warning': '#D97706',
     'input_bg': '#F1F5F9'
 }
 
@@ -44,22 +44,34 @@ QLabel {{
 }}
 
 QLabel#Header {{
-    font-size: 24px;
-    font-weight: bold;
-    margin-bottom: 4px;
+    font-size: 26px;
+    font-weight: 800;
+    color: {COLORS['primary']};
+    margin-bottom: 2px;
 }}
 
 QLabel#SectionTitle {{
     font-size: 13px;
     font-weight: bold;
-    color: {COLORS['subtext']};
+    color: {COLORS['text']};
+    padding-left: 8px;
+    border-left: 4px solid {COLORS['primary']};
     margin-top: 10px;
     margin-bottom: 4px;
 }}
 
+QLabel#StatusBadge {{
+    background-color: {COLORS['card']};
+    border: 1px solid {COLORS['border']};
+    border-radius: 12px;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: bold;
+}}
+
 QLineEdit {{
     background-color: {COLORS['input_bg']};
-    border: 2px solid transparent;
+    border: 1px solid {COLORS['border']};
     border-radius: 8px;
     padding: 10px;
     color: {COLORS['text']};
@@ -77,7 +89,8 @@ QPushButton#PrimaryButton {{
     border-radius: 8px;
     font-weight: bold;
     font-size: 15px;
-    padding: 12px;
+    padding: 14px;
+    border: none;
 }}
 
 QPushButton#PrimaryButton:hover {{
@@ -90,50 +103,53 @@ QPushButton#PrimaryButton:disabled {{
 }}
 
 QPushButton#SecondaryButton {{
-    background-color: transparent;
-    color: {COLORS['subtext']};
+    background-color: {COLORS['card']};
+    color: {COLORS['text']};
     border: 1px solid {COLORS['border']};
     border-radius: 8px;
-    padding: 8px;
+    padding: 8px 16px;
+    font-weight: 600;
 }}
 
 QPushButton#SecondaryButton:hover {{
     background-color: {COLORS['input_bg']};
+    border-color: {COLORS['subtext']};
 }}
 
 QProgressBar {{
     background-color: {COLORS['input_bg']};
-    border: none;
+    border: 1px solid {COLORS['border']};
     border-radius: 6px;
     text-align: center;
-    height: 12px;
+    height: 14px;
     color: transparent;
 }}
 
 QProgressBar::chunk {{
     background-color: {COLORS['primary']};
-    border-radius: 6px;
+    border-radius: 5px;
 }}
 
 QTextEdit {{
     background-color: {COLORS['input_bg']};
-    border: none;
+    border: 1px solid {COLORS['border']};
     border-radius: 8px;
     color: {COLORS['text']};
     font-family: 'Consolas', monospace;
     font-size: 12px;
-    padding: 8px;
+    padding: 10px;
 }}
 
 QRadioButton {{
     color: {COLORS['text']};
     font-size: 14px;
-    spacing: 8px;
+    font-weight: 500;
+    spacing: 10px;
 }}
 
 QRadioButton::indicator {{
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
 }}
 """
 
@@ -242,7 +258,8 @@ class YtDlpGUI(QMainWindow):
         header_layout.addLayout(header_v)
         
         self.status_badge = QLabel('● 準備完了')
-        self.status_badge.setStyleSheet(f"color: {COLORS['success']}; font-weight: bold; font-size: 13px;")
+        self.status_badge.setObjectName('StatusBadge')
+        self.status_badge.setStyleSheet(f"color: {COLORS['success']};")
         header_layout.addWidget(self.status_badge, 0, Qt.AlignTop | Qt.AlignRight)
         layout.addLayout(header_layout)
 
@@ -399,7 +416,7 @@ class YtDlpGUI(QMainWindow):
 
     def _set_status(self, text, color):
         self.status_badge.setText(f'● {text}')
-        self.status_badge.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 13px;")
+        self.status_badge.setStyleSheet(f"color: {color};")
 
     def _append_log(self, msg):
         self.log_output.append(msg)
