@@ -69,7 +69,7 @@ def build():
         '--windowed',
         f'--icon={vicon_abs}',
         f'--add-data={vjson_abs};.',
-        f'--add-data=icon;icon',
+        f'--add-data={os.path.abspath("icon")};icon',
         f'--version-file={vinfo_abs}',
         '--specpath=build',
         '--workpath=build',
