@@ -278,6 +278,7 @@ class YtDlpGUI(QMainWindow):
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
         self.settings = QSettings(config_path, QSettings.IniFormat)
         self.start_time = 0
+        self.is_confirmed = False # 確認フラグ
         self.worker = None
         self._build_ui()
         self._check_ytdlp()
@@ -325,6 +326,7 @@ class YtDlpGUI(QMainWindow):
         top_layout.addWidget(self._create_section_title('動画URL'))
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...')
+        self.url_input.textChanged.connect(self._reset_confirmation) # 変更でリセット
         self.url_input.returnPressed.connect(self._start_download)
         top_layout.addWidget(self.url_input)
 
@@ -333,7 +335,8 @@ class YtDlpGUI(QMainWindow):
         presets_layout = QHBoxLayout()
         presets_layout.setSpacing(10)
         self.fmt_group = QButtonGroup(self)
-        self.fmt_group.buttonClicked.connect(self._update_ext_list) # 変更時に形式リストを更新
+        self.fmt_group.buttonClicked.connect(self._update_ext_list) 
+        self.fmt_group.buttonClicked.connect(self._reset_confirmation) # 変更でリセット
         
         presets = [
             ('bestvideo*+bestaudio/best', '最高画質', '4K/8K対応・最高ビットレート\n映像と音声を個別に最高品質で取得'),
@@ -380,6 +383,7 @@ class YtDlpGUI(QMainWindow):
         f_v.addWidget(self._create_section_title('出力形式'))
         self.ext_combo = QComboBox()
         self.ext_combo.setFixedWidth(100)
+        self.ext_combo.currentIndexChanged.connect(self._reset_confirmation) # 変更でリセット
         f_v.addWidget(self.ext_combo)
         self._update_ext_list() # 初回の形式リスト設定
         f_s_layout.addLayout(f_v)
@@ -520,6 +524,13 @@ class YtDlpGUI(QMainWindow):
         self.log_output.append(msg)
         self.log_output.verticalScrollBar().setValue(self.log_output.verticalScrollBar().maximum())
 
+    def _reset_confirmation(self):
+        """設定が変更されたら確認状態を解除する"""
+        if self.is_confirmed:
+            self.is_confirmed = False
+            self.dl_btn.setText('ダウンロード内容を確認する')
+            self.dl_btn.setStyleSheet("") # スタイルを元に戻す
+
     def _start_download(self):
         url = self.url_input.text().strip()
         if not url:
@@ -530,26 +541,44 @@ class YtDlpGUI(QMainWindow):
             self._set_status('URL不正', COLORS['danger'])
             return
 
-        fmt = self.fmt_group.checkedButton().property('value')
+        fmt_btn = self.fmt_group.checkedButton()
+        fmt_label = fmt_btn.findChild(QLabel, 'TileTitle').text()
+        fmt_val = fmt_btn.property('value')
         ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
-        tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
 
+        # --- 1ステップ目: 概要表示 ---
+        if not self.is_confirmed:
+            self._append_log(f"\n--- ダウンロード概要の確認 ---")
+            self._append_log(f"対象: {url}")
+            self._append_log(f"設定: {fmt_label} ({ext})")
+            self._append_log(f"保存: {outdir}")
+            
+            self.pct_label.setText("READY")
+            self.phase_label.setText("準備完了：もう一度押すと開始")
+            self.dl_btn.setText("確認しました。ダウンロードを実行！")
+            self.dl_btn.setStyleSheet(f"background-color: {COLORS['success']};")
+            self.is_confirmed = True
+            return
+
+        # --- 2ステップ目: 実行 ---
+        tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
             'yt-dlp',
             '--add-header', 'Origin:https://www.bilibili.com',
             '--newline',
-            '-f', fmt,
+            '-f', fmt_val,
             '--merge-output-format', ext,
             '-o', tmpl,
             url
         ]
 
-        self._append_log(f'\n▶ ダウンロード開始: {url}')
+        self._append_log(f'\n▶ 実行中...')
         self.dl_btn.setEnabled(False)
-        self.dl_btn.setText('ダウンロード中...')
+        self.dl_btn.setText('実行中...')
         self.stop_btn.setEnabled(True)
         self._set_status('ダウンロード中', COLORS['warning'])
+        self.is_confirmed = False # リセット
         
         self.start_time = time.time() # 計測開始
         self.worker = DownloadWorker(cmd)
