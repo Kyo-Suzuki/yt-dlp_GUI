@@ -315,7 +315,6 @@ class YtDlpGUI(QMainWindow):
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
         self.settings = QSettings(config_path, QSettings.IniFormat)
         self.start_time = 0
-        self.is_confirmed = False 
         self.worker = None
         self.meta_worker = None # 解析用ワーカー
         self._build_ui()
@@ -331,6 +330,10 @@ class YtDlpGUI(QMainWindow):
             self._append_log(f'ℹ クリップボードからURLを自動入力しました: {text}')
 
     def _build_ui(self):
+        # 早期生成（currentIndexChanged 等のシグナル対策）
+        self.analyze_btn = QPushButton('動画を分析する')
+        self.dl_btn = QPushButton('ダウンロード開始')
+        
         central = QWidget()
         self.setCentralWidget(central)
         main_layout = QVBoxLayout(central)
@@ -447,14 +450,24 @@ class YtDlpGUI(QMainWindow):
         path_layout.addWidget(open_btn)
         s_v.addLayout(path_layout)
         f_s_layout.addLayout(s_v, 1)
-        top_layout.addLayout(f_s_layout)
-
-        # アクションボタン
-        self.dl_btn = QPushButton('ダウンロードを開始する')
+        top_layout.addLayout(f_s_layout) # 保存先エリアを復活
+        
+        # アクションボタンの設定
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
+        
+        self.analyze_btn.setObjectName('SecondaryButton')
+        self.analyze_btn.setCursor(Qt.PointingHandCursor)
+        self.analyze_btn.clicked.connect(self._start_analyze)
+        
         self.dl_btn.setObjectName('PrimaryButton')
-        self.dl_btn.clicked.connect(self._start_download)
         self.dl_btn.setCursor(Qt.PointingHandCursor)
-        top_layout.addWidget(self.dl_btn)
+        self.dl_btn.clicked.connect(self._start_download)
+        
+        # ダウンロードを左、分析を右に入れ替え
+        btn_layout.addWidget(self.dl_btn, 2)
+        btn_layout.addWidget(self.analyze_btn, 1)
+        top_layout.addLayout(btn_layout)
 
         # 進捗
         self.prog_card = self._create_card()
@@ -563,20 +576,16 @@ class YtDlpGUI(QMainWindow):
         self.log_output.verticalScrollBar().setValue(self.log_output.verticalScrollBar().maximum())
 
     def _reset_confirmation(self):
-        """設定が変更されたら確認状態を解除する"""
-        if self.is_confirmed:
-            self.is_confirmed = False
-            self.dl_btn.setText('ダウンロード内容を確認する')
-            self.dl_btn.setStyleSheet("") # スタイルを元に戻す
+        """設定変更時のUIリセット（必要に応じて）"""
+        self.dl_btn.setText('ダウンロード開始')
+        self.dl_btn.setStyleSheet("")
+        self._set_status('準備完了', COLORS['success'])
 
-    def _start_download(self):
+    def _start_analyze(self):
+        """動画情報の解析のみを行う"""
         url = self.url_input.text().strip()
-        if not url:
-            return
-        
-        if not url.startswith(('http://', 'https://')):
-            self._append_log('⚠ 有効なURLではありません。http または https で始まるURLを入力してください。')
-            self._set_status('URL不正', COLORS['danger'])
+        if not url or not url.startswith(('http://', 'https://')):
+            self._append_log('⚠ 有効なURLを入力してください。')
             return
 
         fmt_btn = self.fmt_group.checkedButton()
@@ -585,20 +594,32 @@ class YtDlpGUI(QMainWindow):
         ext = self.ext_combo.currentText()
         outdir = self.path_input.text().strip()
 
-        # --- 1ステップ目: 概要表示 & 解析 ---
-        if not self.is_confirmed:
-            self._append_log(f"\n--- 動画を分析中... ---")
-            self.dl_btn.setEnabled(False)
-            self.dl_btn.setText("動画情報を取得中...")
-            self._set_status('分析中', COLORS['warning'])
-            
-            self.meta_worker = MetadataWorker(url, fmt_val)
-            self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
-            self.meta_worker.error.connect(self._on_metadata_error)
-            self.meta_worker.start()
+        self._append_log(f"\n--- 動画を分析中... ---")
+        self.analyze_btn.setEnabled(False)
+        self.analyze_btn.setText("分析中...")
+        self._set_status('分析中', COLORS['warning'])
+        
+        self.meta_worker = MetadataWorker(url, fmt_val)
+        self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched(data, url, fmt_label, ext, outdir))
+        self.meta_worker.error.connect(self._on_metadata_error)
+        self.meta_worker.start()
+
+    def _start_download(self):
+        url = self.url_input.text().strip()
+        if not url:
+            return
+        
+        if not url.startswith(('http://', 'https://')):
+            self._append_log('⚠ 有効なURLではありません。')
+            self._set_status('URL不正', COLORS['danger'])
             return
 
-        # --- 2ステップ目: 実行 ---
+        fmt_btn = self.fmt_group.checkedButton()
+        fmt_val = fmt_btn.property('value')
+        ext = self.ext_combo.currentText()
+        outdir = self.path_input.text().strip()
+
+        # 実行
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
             'yt-dlp',
@@ -610,12 +631,12 @@ class YtDlpGUI(QMainWindow):
             url
         ]
 
-        self._append_log(f'\n▶ 実行中...')
+        self._append_log(f'\n▶ ダウンロードを実行中...')
         self.dl_btn.setEnabled(False)
+        self.analyze_btn.setEnabled(False)
         self.dl_btn.setText('実行中...')
         self.stop_btn.setEnabled(True)
         self._set_status('ダウンロード中', COLORS['warning'])
-        self.is_confirmed = False # リセット
         
         self.start_time = time.time() # 計測開始
         self.worker = DownloadWorker(cmd)
@@ -637,20 +658,15 @@ class YtDlpGUI(QMainWindow):
         self.pct_label.setText("0%")
         self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;")
         self.phase_label.setText(f"{data['resolution']} 準備完了")
-        self.dl_btn.setEnabled(True)
-        self.dl_btn.setText("この内容でダウンロードを開始！")
-        self.dl_btn.setStyleSheet(f"background-color: {COLORS['success']};")
-        self._set_status('確認待ち', COLORS['success'])
-        self.is_confirmed = True
+        self.analyze_btn.setEnabled(True)
+        self.analyze_btn.setText("動画を分析する")
+        self._set_status('確認完了', COLORS['success'])
 
     def _on_metadata_error(self, err):
         self._append_log(f"⚠ 解析エラー: {err}")
-        self._append_log(f"直接ダウンロードを試みることは可能です。")
-        self.dl_btn.setEnabled(True)
-        self.dl_btn.setText("エラーを無視してダウンロード実行")
-        self.dl_btn.setStyleSheet(f"background-color: {COLORS['warning']};")
+        self.analyze_btn.setEnabled(True)
+        self.analyze_btn.setText("動画を分析する")
         self._set_status('解析失敗', COLORS['warning'])
-        self.is_confirmed = True # エラーでも次で実行可能にする
 
     def _stop_download(self):
         if self.worker:
@@ -675,7 +691,8 @@ class YtDlpGUI(QMainWindow):
     @Slot(int)
     def _on_finished(self, rc):
         self.dl_btn.setEnabled(True)
-        self.dl_btn.setText('ダウンロードを開始する')
+        self.analyze_btn.setEnabled(True)
+        self.dl_btn.setText('ダウンロード開始')
         self.stop_btn.setEnabled(False)
         
         if rc == 0:
