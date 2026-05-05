@@ -207,7 +207,6 @@ class MetadataWorker(QThread):
 
     def run(self):
         try:
-            # タイトル、解像度、拡張子を取得
             cmd = [
                 self.bin_path,
                 '--print', '%(title)s',
@@ -217,10 +216,23 @@ class MetadataWorker(QThread):
                 '-f', self.fmt,
                 self.url
             ]
-            res = subprocess.check_output(
-                cmd, text=True, encoding='cp932' if sys.platform == 'win32' else 'utf-8',
+            
+            # check_output ではなく run を使い、標準エラー出力もキャプチャする
+            process = subprocess.run(
+                cmd, capture_output=True, text=True, 
+                encoding='cp932' if sys.platform == 'win32' else 'utf-8',
+                errors='ignore', # 文字化けでクラッシュするのを防ぐ
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
-            ).strip().split('\n')
+            )
+            
+            if process.returncode != 0 and not process.stdout.strip():
+                # 完全に失敗し、標準出力に何もない場合
+                err_msg = process.stderr.strip() if process.stderr else "不明なエラーが発生しました"
+                self.error.emit(f"yt-dlp エラー:\n{err_msg}")
+                return
+
+            # 警告(returncode 1)が出ても、標準出力にデータがあれば解析成功とみなす
+            res = process.stdout.strip().split('\n')
             
             if len(res) >= 3:
                 self.finished.emit({
@@ -229,9 +241,10 @@ class MetadataWorker(QThread):
                     'ext': res[2]
                 })
             else:
-                self.error.emit('情報の取得に失敗しました')
+                self.error.emit('動画情報の抽出に失敗しました。\n(YouTubeの仕様変更、または非公開動画の可能性があります)')
+                
         except Exception as e:
-            self.error.emit(str(e))
+            self.error.emit(f"システムエラー: {str(e)}")
 
 class DownloadWorker(QThread):
     progress = Signal(float, str, str, str, str)  # pct, size, speed, eta, phase

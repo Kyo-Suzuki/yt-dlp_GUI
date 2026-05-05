@@ -48,7 +48,7 @@ VSVersionInfo(
     vinfo_path = os.path.join('build', 'version_info.txt')
     with open(vinfo_path, 'w', encoding='utf-8') as f:
         f.write(info.strip())
-    print(f"✓ {vinfo_path} generated.")
+    print(f"{vinfo_path} generated.")
 
 def build():
     # 0. build フォルダの作成
@@ -81,9 +81,9 @@ def build():
     print(f"Building version {json.load(open('version.json'))['version']}...")
     try:
         subprocess.run(cmd, check=True)
-        print("\n✓ Build successful! Check the 'dist' folder.")
+        print("\nBuild successful! Check the 'dist' folder.")
     except subprocess.CalledProcessError:
-        print("\n✗ Build failed. Make sure pyinstaller is installed.")
+        print("\nBuild failed. Make sure pyinstaller is installed.")
 
 if __name__ == '__main__':
     build()
