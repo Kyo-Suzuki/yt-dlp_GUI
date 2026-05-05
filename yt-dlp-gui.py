@@ -152,13 +152,18 @@ QRadioButton#SelectTile {{
     background-color: {COLORS['card']};
     border: 1px solid {COLORS['border']};
     border-radius: 10px;
-    padding: 12px;
-    min-height: 50px;
+    padding: 10px 14px;
+    min-height: 60px;
 }}
 
+/* インジケーター（〇）を完全に消し去るための設定 */
 QRadioButton#SelectTile::indicator {{
     width: 0px;
     height: 0px;
+    border: none;
+    background: none;
+    position: absolute;
+    left: -999px;
 }}
 
 QRadioButton#SelectTile:hover {{
@@ -173,17 +178,16 @@ QRadioButton#SelectTile:checked {{
 
 QLabel#TileTitle {{
     font-weight: 800;
-    font-size: 13px;
+    font-size: 14px;
     color: {COLORS['text']};
     background: transparent;
-    padding: 0px;
 }}
 
 QLabel#TileDesc {{
     font-size: 10px;
     color: {COLORS['subtext']};
     background: transparent;
-    padding: 0px;
+    line-height: 1.2;
 }}
 """
 
@@ -272,6 +276,14 @@ class YtDlpGUI(QMainWindow):
         self.worker = None
         self._build_ui()
         self._check_ytdlp()
+        self._auto_paste_url() # 起動時にURLをチェック
+
+    def _auto_paste_url(self):
+        clipboard = QApplication.clipboard()
+        text = clipboard.text().strip()
+        if text.startswith(('http://', 'https://')):
+            self.url_input.setText(text)
+            self._append_log(f'ℹ クリップボードからURLを自動入力しました: {text}')
 
     def _build_ui(self):
         central = QWidget()
@@ -315,12 +327,13 @@ class YtDlpGUI(QMainWindow):
         presets_layout = QHBoxLayout()
         presets_layout.setSpacing(10)
         self.fmt_group = QButtonGroup(self)
+        self.fmt_group.buttonClicked.connect(self._update_ext_list) # 変更時に形式リストを更新
         
         presets = [
-            ('bestvideo*+bestaudio/best', '最高画質', 'Recommended'),
-            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4 互換', 'Compatibility'),
-            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', '1080p', 'Standard HD'),
-            ('bestaudio/best', '音声のみ', 'Audio Only')
+            ('bestvideo*+bestaudio/best', '最高画質', '4K/8K対応・最高ビットレート\n映像と音声を個別に最高品質で取得'),
+            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4 互換', 'SNS投稿や古い機器での再生に最適\n標準的なMP4形式で保存します'),
+            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', 'フルHD', '1080p制限・ファイル容量節約\n十分な画質を保ちつつサイズを抑制'),
+            ('bestaudio/best', '音楽のみ', '動画から音声だけを高音質抽出\nMP3/M4A等の形式で保存されます')
         ]
         
         for i, (val, label, desc) in enumerate(presets):
@@ -340,6 +353,7 @@ class YtDlpGUI(QMainWindow):
             
             t_desc = QLabel(desc)
             t_desc.setObjectName('TileDesc')
+            t_desc.setWordWrap(True)
             t_desc.setAttribute(Qt.WA_TransparentForMouseEvents)
             
             t_layout.addWidget(t_title)
@@ -359,9 +373,9 @@ class YtDlpGUI(QMainWindow):
         f_v = QVBoxLayout()
         f_v.addWidget(self._create_section_title('出力形式'))
         self.ext_combo = QComboBox()
-        self.ext_combo.addItems(['mkv', 'mp4', 'webm', 'mp3', 'm4a', 'wav'])
         self.ext_combo.setFixedWidth(100)
         f_v.addWidget(self.ext_combo)
+        self._update_ext_list() # 初回の形式リスト設定
         f_s_layout.addLayout(f_v)
         
         # 保存先
@@ -440,6 +454,29 @@ class YtDlpGUI(QMainWindow):
         lbl = QLabel(text)
         lbl.setObjectName('SectionTitle')
         return lbl
+
+    def _update_ext_list(self):
+        """画質設定に基づいて出力形式のリストを更新する"""
+        selected_fmt = self.fmt_group.checkedButton().property('value')
+        current_ext = self.ext_combo.currentText()
+        
+        self.ext_combo.clear()
+        if 'bestaudio' in selected_fmt and 'bestvideo' not in selected_fmt:
+            # 音声のみの設定
+            formats = ['mp3', 'm4a', 'wav', 'flac', 'opus']
+            self.ext_combo.addItems(formats)
+            if current_ext in formats:
+                self.ext_combo.setCurrentText(current_ext)
+            else:
+                self.ext_combo.setCurrentText('mp3')
+        else:
+            # 動画の設定
+            formats = ['mp4', 'mkv', 'webm']
+            self.ext_combo.addItems(formats)
+            if current_ext in formats:
+                self.ext_combo.setCurrentText(current_ext)
+            else:
+                self.ext_combo.setCurrentText('mp4')
 
     def _browse_dir(self):
         d = QFileDialog.getExistingDirectory(self, '保存先を選択', self.path_input.text())
