@@ -482,12 +482,11 @@ class YtDlpGUI(QMainWindow):
         self.fmt_group.buttonClicked.connect(self._reset_confirmation) # 変更でリセット
         
         presets = [
-            ('bestvideo*+bestaudio/best', '最高画質', '4K/8K対応・最高ビットレート\n映像と音声を個別に最高品質で取得'),
-            ('bestvideo[vcodec^=avc1]+bestaudio/best', 'H.264 最高画質', 'H.264/AVCコーデックで\n高い互換性と画質を両立'),
-            ('bestvideo[vcodec^=vp9]+bestaudio/best', 'VP9 最高画質', 'VP9コーデックで効率的かつ\n高品質に保存します'),
-            ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4 互換', 'SNS投稿や古い機器での再生に最適\n標準的なMP4形式で保存します'),
-            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', 'フルHD', '1080p制限・ファイル容量節約\n十分な画質を保ちつつサイズを抑制'),
-            ('bestaudio/best', '音楽のみ', '動画から音声だけを高音質抽出\nMP3/M4A等の形式で保存されます')
+            ('bestvideo*+bestaudio/best', '最高画質', '4K/8K対応・最高品質'),
+            ('bestvideo[vcodec^=vp9]+bestaudio/best', 'VP9最高画質', '効率的な高品質保存'),
+            ('bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]', 'MP4互換', '汎用的なMP4形式'),       
+            ('bestvideo[height<=1080]+bestaudio/best[height<=1080]', 'フルHD', '1080p制限・容量節約'),    
+            ('bestaudio/best', '音楽のみ', '高音質で音声抽出')
         ]
         
         for i, (val, label, desc) in enumerate(presets):
