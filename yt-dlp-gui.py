@@ -258,6 +258,14 @@ class MetadataWorker(QThread):
                 return f"{s:.1f}TB"
 
             size_str = format_size(fs)
+            
+            # 再生時間を HH:MM:SS 形式に変換
+            d = info.get('duration')
+            d_str = "不明"
+            if d:
+                m, s = divmod(int(d), 60)
+                h, m = divmod(m, 60)
+                d_str = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
             self.finished.emit({
                 'title': info.get('title', '不明'),
@@ -269,7 +277,8 @@ class MetadataWorker(QThread):
                 'has_audio': acodec != 'none' or any(f.get('acodec') != 'none' for f in req_formats),
                 'vbr': vbr,
                 'fps': fps,
-                'duration': info.get('duration'),
+                'duration': d,
+                'duration_str': d_str,
                 'filesize': fs,
                 'filesize_str': size_str
             })
@@ -733,6 +742,7 @@ class YtDlpGUI(QMainWindow):
     def _on_metadata_fetched_batch(self, data):
         self._append_log(f"✓ 解析完了")
         self._append_log(f"タイトル: {data['title']}")
+        self._append_log(f"再生時間: {data.get('duration_str', '不明')}")
         
         vcodec = data.get('vcodec', 'none')
         res_val = data.get('resolution', '不明')
@@ -746,8 +756,9 @@ class YtDlpGUI(QMainWindow):
             video_info = "なし (音声のみ)"
         else:
             fps_str = f" ({fps}fps)" if (fps and fps != 'NA') else ""
-            vbr_str = f" / vbr: {vbr}kbps" if (vbr and vbr != 'NA') else ""
-            video_info = f"{res_val}{fps_str}{vbr_str}"
+            bitrate_str = f" / vbr: {vbr}kbps" if (vbr and vbr != 'NA') else ""
+            vcodec_str = f" [{vcodec}]" if vcodec != 'none' else ""
+            video_info = f"{res_val}{fps_str}{bitrate_str}{vcodec_str}"
             
         # 音質の判定
         acodec_val = data.get('acodec', 'none')
