@@ -619,24 +619,23 @@ class YtDlpGUI(QMainWindow):
     def _update_ext_list(self):
         """画質設定に基づいて出力形式のリストを更新する"""
         selected_fmt = self.fmt_group.checkedButton().property('value')
-        current_ext = self.ext_combo.currentText()
         
         self.ext_combo.clear()
         if 'bestaudio' in selected_fmt and 'bestvideo' not in selected_fmt:
             # 音声のみの設定
             formats = ['推奨設定', 'mp3', 'm4a', 'wav', 'flac', 'opus']
             self.ext_combo.addItems(formats)
-            self.ext_combo.setCurrentText(current_ext if current_ext in formats else '推奨設定')
         elif '[ext=mp4]' in selected_fmt:
             # MP4互換設定
             formats = ['mp4']
             self.ext_combo.addItems(formats)
-            self.ext_combo.setCurrentText('mp4')
         else:
             # 通常の動画設定
             formats = ['推奨設定', 'mp4', 'mkv', 'webm']
             self.ext_combo.addItems(formats)
-            self.ext_combo.setCurrentText(current_ext if current_ext in formats else '推奨設定')
+        
+        # 常に一番上（通常は推奨設定）を選択
+        self.ext_combo.setCurrentIndex(0)
 
     def _browse_dir(self):
         d = QFileDialog.getExistingDirectory(self, '保存先を選択', self.path_input.text())
