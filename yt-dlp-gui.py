@@ -981,11 +981,15 @@ class YtDlpGUI(QMainWindow):
             else:
                 self._append_log(f'✓ 処理完了しました。 (所要時間: {elapsed:.1f}秒)')
             
+            # ステータスの更新
+            self.phase_label.setText("完了")
+            
             # 次の動画へ（キュー処理）
             self.current_download_idx += 1
             self._execute_actual_download()
         else:
             self._append_log(f'✗ エラーが発生しました (コード: {rc})')
+            self.phase_label.setText("エラー")
             # エラーでも次の動画へ進む
             self.current_download_idx += 1
             self._execute_actual_download()
