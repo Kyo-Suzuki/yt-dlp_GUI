@@ -279,6 +279,7 @@ class MetadataWorker(QThread):
                 'fps': fps,
                 'duration': d,
                 'duration_str': d_str,
+                'asr': info.get('asr'),
                 'filesize': fs,
                 'filesize_str': size_str
             })
@@ -758,18 +759,29 @@ class YtDlpGUI(QMainWindow):
         
         # 音声情報
         abr = data.get('abr')
+        asr = data.get('asr')
         acodec = data.get('acodec', 'none')
         a_info = "なし"
-        if abr and abr != 'NA':
-            a_info = f"{abr}kbps"
+        
+        parts = []
+        if asr: parts.append(f"{int(asr):,}Hz")
+        if abr: parts.append(f"{abr}kbps")
+        
+        if parts:
+            a_info = "/".join(parts)
             if acodec and acodec not in ('none', 'NA', 'unknown'):
-                a_info += f" [{acodec}]"
+                a_info += f"[{acodec}]"
         elif acodec and acodec not in ('none', 'NA', 'unknown'):
             a_info = f"[{acodec}] (ビットレート情報なし)"
         self._append_log(f"音声:{a_info}")
         
         # 合計情報
-        self._append_log(f"合計:{data.get('filesize_str', '不明')}")
+        total_bitrate = 0
+        if vbr and vbr != 'NA': total_bitrate += float(vbr)
+        if abr and abr != 'NA': total_bitrate += float(abr)
+        
+        bitrate_display = f"{total_bitrate:.0f}kbps" if total_bitrate > 0 else "不明"
+        self._append_log(f"合計:{bitrate_display} ({data.get('filesize_str', '不明')})")
         self._append_log(f"ソース形式: {data.get('ext', '不明')}")
         self._append_log("-" * 30)
         
