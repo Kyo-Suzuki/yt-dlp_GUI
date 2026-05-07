@@ -619,9 +619,9 @@ class YtDlpGUI(QMainWindow):
         self.ext_combo.clear()
         if 'bestaudio' in selected_fmt and 'bestvideo' not in selected_fmt:
             # 音声のみの設定
-            formats = ['mp3', 'm4a', 'wav', 'flac', 'opus']
+            formats = ['推奨設定', 'mp3', 'm4a', 'wav', 'flac', 'opus']
             self.ext_combo.addItems(formats)
-            self.ext_combo.setCurrentText(current_ext if current_ext in formats else 'mp3')
+            self.ext_combo.setCurrentText(current_ext if current_ext in formats else '推奨設定')
         elif '[ext=mp4]' in selected_fmt:
             # MP4互換設定
             formats = ['mp4']
@@ -629,9 +629,9 @@ class YtDlpGUI(QMainWindow):
             self.ext_combo.setCurrentText('mp4')
         else:
             # 通常の動画設定
-            formats = ['mp4', 'mkv', 'webm']
+            formats = ['推奨設定', 'mp4', 'mkv', 'webm']
             self.ext_combo.addItems(formats)
-            self.ext_combo.setCurrentText(current_ext if current_ext in formats else 'mp4')
+            self.ext_combo.setCurrentText(current_ext if current_ext in formats else '推奨設定')
 
     def _browse_dir(self):
         d = QFileDialog.getExistingDirectory(self, '保存先を選択', self.path_input.text())
@@ -825,9 +825,13 @@ class YtDlpGUI(QMainWindow):
         ]
         
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
-            cmd.extend(['--extract-audio', '--audio-format', ext])
+            if ext != '推奨設定':
+                cmd.extend(['--extract-audio', '--audio-format', ext])
+            else:
+                cmd.append('--extract-audio')
         else:
-            cmd.extend(['--merge-output-format', ext])
+            if ext != '推奨設定':
+                cmd.extend(['--merge-output-format', ext])
 
         self._append_log(f'\n▶ {prefix}ダウンロード実行中...')
         self.dl_btn.setEnabled(False)
