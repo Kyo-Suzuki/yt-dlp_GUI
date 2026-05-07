@@ -219,7 +219,7 @@ class MetadataWorker(QThread):
             
             process = subprocess.run(
                 cmd, capture_output=True, text=True, 
-                encoding='utf-8', # JSON は通常 UTF-8
+                encoding='utf-8',
                 errors='ignore',
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
             )
@@ -229,80 +229,44 @@ class MetadataWorker(QThread):
                 self.error.emit(f"yt-dlp 解析エラー:\n{err_msg}")
                 return
 
-            import json
             info = json.loads(process.stdout.strip())
             
-            # ストリームを種別ごとに厳格に分類
-            # 純粋な映像ストリーム: vcodec があり acodec が 'none'
-            # 純粋な音声ストリーム: acodec があり vcodec が 'none'
-            # 混在ストリーム (Bilibili等): 両方に値がある
+            # 必要な情報を直接抽出
+            # yt-dlp は -f 指定がある場合、requested_formats に選択されたストリーム情報を入れる
             req_formats = info.get('requested_formats', [])
             
-            def is_video_only(f):
-                return f.get('vcodec') not in (None, 'none') and f.get('acodec') in (None, 'none')
+            # 映像・音声情報の取得（DASH形式などの場合は連結された情報がトップレベルにあることもある）
+            vcodec = info.get('vcodec') or 'none'
+            acodec = info.get('acodec') or 'none'
+            resolution = info.get('resolution') or 'audio only'
+            fps = info.get('fps')
             
-            def is_audio_only(f):
-                # YouTube では acodec が None になることがある (SABR問題)
-                # vcodec が 'none' なら音声ストリームと判定する
-                return f.get('vcodec') in (None, 'none')
+            # ビットレート
+            vbr = info.get('vbr') or info.get('tbr')
+            abr = info.get('abr')
             
-            def is_mixed(f):
-                return f.get('vcodec') not in (None, 'none') and f.get('acodec') not in (None, 'none')
-
-            v_stream = next((f for f in req_formats if is_video_only(f)), None)
-            a_stream = next((f for f in req_formats if is_audio_only(f)), None)
-            mixed_stream = next((f for f in req_formats if is_mixed(f)), None)
-
-            # ビットレートを整数で取得するヘルパー
-            def get_int_bitrate(d, keys):
-                if not d: return None
-                for k in keys:
-                    val = d.get(k)
-                    if val and val != 'NA':
-                        try: return int(float(val))
-                        except: pass
-                return None
-
-            # DASH分離形式 (YouTube) の場合は各専用ストリームから取得
-            # 混在形式 (Bilibili等) の場合は混在ストリームから取得
-            if v_stream or a_stream:
-                # DASH形式
-                vbr = get_int_bitrate(v_stream, ['vbr', 'tbr'])
-                abr = get_int_bitrate(a_stream, ['abr', 'tbr'])
-                fps = (v_stream or {}).get('fps') or info.get('fps')
-                v_filesize = float((v_stream or {}).get('filesize', 0) or 0)
-                a_filesize = float((a_stream or {}).get('filesize', 0) or 0)
-                combined_size = (v_filesize + a_filesize) if (v_filesize or a_filesize) else None
-            else:
-                # 混在形式 (単一ストリーム)
-                vbr = get_int_bitrate(mixed_stream or info, ['vbr'])
-                abr = get_int_bitrate(mixed_stream or info, ['abr'])
-                fps = info.get('fps')
-                combined_size = info.get('filesize')
-
-            # サイズ文字列の作成
-            fs = combined_size or info.get('filesize')
-            fsa = info.get('filesize_approx')
-            if not fsa and info.get('tbr') and info.get('duration'):
-                fsa = (float(info.get('tbr')) * 1024 / 8) * float(info.get('duration'))
+            # サイズ計算の簡素化
+            fs = info.get('filesize') or info.get('filesize_approx')
+            if not fs and req_formats:
+                fs = sum(f.get('filesize') or f.get('filesize_approx') or 0 for f in req_formats)
             
             def format_size(s):
-                if not s: return None
+                if not s or s == 0: return "不明"
                 for unit in ['B', 'KB', 'MB', 'GB']:
                     if s < 1024: return f"{s:.1f}{unit}"
                     s /= 1024
                 return f"{s:.1f}TB"
 
-            size_str = format_size(fs) if fs else (format_size(fsa) if fsa else "不明")
+            size_str = format_size(fs)
 
             self.finished.emit({
                 'title': info.get('title', '不明'),
-                'resolution': info.get('resolution') or (v_stream or {}).get('resolution') or 'audio only',
+                'resolution': resolution,
                 'ext': info.get('ext', '不明'),
-                'vcodec': (v_stream or mixed_stream or {}).get('vcodec') or info.get('vcodec') or 'none',
-                'acodec': (a_stream or mixed_stream or {}).get('acodec') or info.get('acodec') or ('unknown' if a_stream else 'none'),
+                'vcodec': vcodec,
+                'acodec': acodec,
                 'abr': abr,
-                'has_audio': bool(a_stream or mixed_stream or info.get('acodec')),
+                'has_audio': acodec != 'none' or any(f.get('acodec') != 'none' for f in req_formats),
                 'vbr': vbr,
                 'fps': fps,
                 'duration': info.get('duration'),
@@ -696,6 +660,18 @@ class YtDlpGUI(QMainWindow):
             return
             
         self._append_log(f'ℹ 使用バイナリ: {self.ytdlp_bin}')
+        
+        # バージョン情報の取得
+        try:
+            res = subprocess.run(
+                [self.ytdlp_bin, '--version'], 
+                capture_output=True, text=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
+            )
+            v_str = res.stdout.strip()
+            self._append_log(f'ℹ yt-dlp バージョン: {v_str}')
+        except Exception as e:
+            self._append_log(f'⚠ バージョン取得失敗: {e}')
 
     def _set_status(self, text, color):
         self.status_badge.setText(f'● {text}')
