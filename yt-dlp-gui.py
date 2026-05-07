@@ -280,7 +280,7 @@ class MetadataWorker(QThread):
 class DownloadWorker(QThread):
     progress = Signal(float, str, str, str, str)  # pct, size, speed, eta, phase
     log = Signal(str)
-    finished = Signal(int)
+    finished = Signal(int, bool)  # rc, is_duplicate
     phase_changed = Signal(str)
     video_index_changed = Signal(int, int) # index, total
 
@@ -289,6 +289,7 @@ class DownloadWorker(QThread):
         self.cmd = cmd
         self.process = None
         self.is_running = True
+        self.is_duplicate = False
 
     def run(self):
         try:
@@ -306,6 +307,10 @@ class DownloadWorker(QThread):
                 line = line.rstrip()
                 if not line:
                     continue
+
+                # 重複チェック
+                if 'has already been downloaded' in line:
+                    self.is_duplicate = True
 
                 # 動画の順番情報を解析
                 if '[download] Downloading' in line:
@@ -339,10 +344,10 @@ class DownloadWorker(QThread):
 
             if self.process:
                 self.process.wait()
-                self.finished.emit(self.process.returncode)
+                self.finished.emit(self.process.returncode, self.is_duplicate)
         except Exception as e:
             self.log.emit(f'エラー: {e}')
-            self.finished.emit(-1)
+            self.finished.emit(-1, False)
 
     def stop(self):
         self.is_running = False
@@ -951,11 +956,14 @@ class YtDlpGUI(QMainWindow):
         if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
         if eta: self.eta_label.setText(f'残り: {eta}')
 
-    @Slot(int)
-    def _on_finished(self, rc):
+    @Slot(int, bool)
+    def _on_finished(self, rc, is_duplicate):
         if rc == 0:
             elapsed = time.time() - self.start_time
-            self._append_log(f'✓ 処理完了しました。 (所要時間: {elapsed:.1f}秒)')
+            if is_duplicate:
+                self._append_log(f'ℹ 既にダウンロード済みのためスキップしました。 (所要時間: {elapsed:.1f}秒)')
+            else:
+                self._append_log(f'✓ 処理完了しました。 (所要時間: {elapsed:.1f}秒)')
             
             # 次の動画へ（キュー処理）
             self.current_download_idx += 1
