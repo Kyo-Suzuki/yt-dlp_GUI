@@ -744,38 +744,32 @@ class YtDlpGUI(QMainWindow):
         self._append_log(f"タイトル: {data['title']}")
         self._append_log(f"再生時間: {data.get('duration_str', '不明')}")
         
+        # 映像情報
         vcodec = data.get('vcodec', 'none')
         res_val = data.get('resolution', '不明')
-        abr = data.get('abr')
         vbr = data.get('vbr')
         fps = data.get('fps')
-        size_str = data.get('filesize_str', '不明')
-        
-        # 画質の判定
-        if vcodec == 'none' or res_val == 'audio only':
-            video_info = "なし (音声のみ)"
-        else:
+        v_info = "なし"
+        if vcodec != 'none':
             fps_str = f" ({fps}fps)" if (fps and fps != 'NA') else ""
-            bitrate_str = f" / vbr: {vbr}kbps" if (vbr and vbr != 'NA') else ""
-            vcodec_str = f" [{vcodec}]" if vcodec != 'none' else ""
-            video_info = f"{res_val}{fps_str}{bitrate_str}{vcodec_str}"
-            
-        # 音質の判定
-        acodec_val = data.get('acodec', 'none')
-        has_audio = data.get('has_audio', False)
-        audio_info = "なし"
-        if abr and abr != 'NA':
-            audio_info = f"{abr}kbps"
-            if acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
-                audio_info += f" ({acodec_val})"
-        elif acodec_val and acodec_val not in ('none', 'NA', 'unknown'):
-            audio_info = f"{acodec_val} (ビットレート情報なし)"
-        elif has_audio:
-            audio_info = "音声あり (詳細不明)"
+            vbr_str = f" / {vbr}kbps" if (vbr and vbr != 'NA') else ""
+            v_info = f"{res_val}{fps_str}{vbr_str} [{vcodec}]"
+        self._append_log(f"映像:{v_info}")
         
-        self._append_log(f"画質: {video_info}")
-        self._append_log(f"音質: {audio_info}")
-        self._append_log(f"予測サイズ: {size_str}")
+        # 音声情報
+        abr = data.get('abr')
+        acodec = data.get('acodec', 'none')
+        a_info = "なし"
+        if abr and abr != 'NA':
+            a_info = f"{abr}kbps"
+            if acodec and acodec not in ('none', 'NA', 'unknown'):
+                a_info += f" [{acodec}]"
+        elif acodec and acodec not in ('none', 'NA', 'unknown'):
+            a_info = f"[{acodec}] (ビットレート情報なし)"
+        self._append_log(f"音声:{a_info}")
+        
+        # 合計情報
+        self._append_log(f"合計:{data.get('filesize_str', '不明')}")
         self._append_log(f"ソース形式: {data.get('ext', '不明')}")
         self._append_log("-" * 30)
         
