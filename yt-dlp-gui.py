@@ -295,12 +295,14 @@ class DownloadWorker(QThread):
     phase_changed = Signal(str)
     video_index_changed = Signal(int, int) # index, total
 
-    def __init__(self, cmd, is_audio_only=False, vbr=None, abr=None):
+    def __init__(self, cmd, is_audio_only=False, vbr=None, abr=None, item_index=1, total_items=1):
         super().__init__()
         self.cmd = cmd
         self.is_audio_only = is_audio_only
         self.vbr = vbr
         self.abr = abr
+        self.item_index = item_index
+        self.total_items = total_items
         self.process = None
         self.is_running = True
         self.is_duplicate = False
@@ -369,14 +371,18 @@ class DownloadWorker(QThread):
                     self.phase_changed.emit(phase)
 
                 # 全体進捗の計算
-                total_pct = self._calculate_total_progress(line, phase)
-                if total_pct is not None:
-                    self.total_progress.emit(total_pct, phase)
+                item_pct = self._calculate_total_progress(line, phase)
+                if item_pct is not None:
+                    # 全本数の中での進捗率に変換
+                    overall_pct = ((self.item_index - 1) * 100.0 + item_pct) / self.total_items
+                    self.total_progress.emit(overall_pct, phase)
 
                 if '[ffmpeg]' in line or 'Merging' in line:
                     phase = '変換・マージ中 (ffmpeg)'
                     self.progress.emit(100, '', '', '', phase)
-                    self.total_progress.emit(95.0, phase) # マージ開始時は95%とする
+                    # マージ開始時 (95%) を全体進捗に反映
+                    overall_pct = ((self.item_index - 1) * 100.0 + 95.0) / self.total_items
+                    self.total_progress.emit(overall_pct, phase)
 
                 parsed = self._parse_progress(line)
                 if parsed:
@@ -387,7 +393,9 @@ class DownloadWorker(QThread):
 
             if self.process:
                 self.process.wait()
-                self.total_progress.emit(100.0, '完了')
+                # この動画の完了 (100%) を全体進捗に反映
+                overall_pct = (self.item_index * 100.0) / self.total_items
+                self.total_progress.emit(overall_pct, '完了' if self.item_index == self.total_items else f'{self.item_index}本目完了')
                 self.finished.emit(self.process.returncode, self.is_duplicate)
         except Exception as e:
             self.log.emit(f'エラー: {e}')
@@ -949,7 +957,10 @@ class YtDlpGUI(QMainWindow):
         self._set_status(f'{prefix}ダウンロード中', COLORS['warning'])
         
         self.start_time = time.time()
-        self.worker = DownloadWorker(cmd, is_audio_only=is_audio_only, vbr=vbr, abr=abr)
+        self.worker = DownloadWorker(
+            cmd, is_audio_only=is_audio_only, vbr=vbr, abr=abr,
+            item_index=self.current_video_idx, total_items=self.total_videos
+        )
         self.worker.progress.connect(self._on_progress)
         self.worker.total_progress.connect(self._on_total_progress)
         self.worker.log.connect(self._append_log)
