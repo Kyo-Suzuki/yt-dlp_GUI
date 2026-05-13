@@ -679,7 +679,6 @@ class YtDlpGUI(QMainWindow):
         prog_layout.addLayout(info_layout)
         
         # --- 全体進捗 ---
-        prog_layout.addWidget(self._create_section_title('全体進捗'))
         total_header = QHBoxLayout()
         self.total_pct_label = QLabel('0%')
         self.total_pct_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #2563EB;")
@@ -1108,9 +1107,14 @@ class YtDlpGUI(QMainWindow):
         
         prefix = ""
         if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
-            prefix = f"[{self.current_video_idx}/{self.total_videos}] "
+            prefix = f"[{self.current_video_idx}/{self.total_videos}]"
             
-        self.total_phase_label.setText(f"{prefix}{phase}")
+        # 完了時以外は本数のみ表示
+        text = prefix
+        if phase == '完了':
+            text = f"{prefix} 完了"
+            
+        self.total_phase_label.setText(text)
 
     @Slot(int, bool)
     def _on_finished(self, rc, is_duplicate):
