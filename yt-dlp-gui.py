@@ -506,20 +506,6 @@ class YtDlpGUI(QMainWindow):
         main_layout.setContentsMargins(20, 20, 20, 20)
         main_layout.setSpacing(12)
 
-        # --- Header ---
-        header_layout = QHBoxLayout()
-        header_v = QVBoxLayout()
-        title = QLabel(f"yt-dlp GUI v{self.ver_info['version']}")
-        title.setObjectName('Header')
-        header_v.addWidget(title)
-        header_layout.addLayout(header_v)
-        
-        self.status_badge = QLabel('● 準備完了')
-        self.status_badge.setObjectName('StatusBadge')
-        self.status_badge.setStyleSheet(f"color: {COLORS['success']};")
-        header_layout.addWidget(self.status_badge, 0, Qt.AlignTop | Qt.AlignRight)
-        main_layout.addLayout(header_layout)
-
         # --- 上部固定エリア ---
         top_container = QWidget()
         top_layout = QVBoxLayout(top_container)
@@ -527,7 +513,14 @@ class YtDlpGUI(QMainWindow):
         top_layout.setSpacing(12)
 
         # URL
-        top_layout.addWidget(self._create_section_title('動画URL (複数入力時は改行区切り)'))
+        url_header = QHBoxLayout()
+        url_header.addWidget(self._create_section_title('動画URL (複数入力時は改行区切り)'))
+        
+        self.status_badge = QLabel('● 準備完了')
+        self.status_badge.setObjectName('StatusBadge')
+        self.status_badge.setStyleSheet(f"color: {COLORS['success']};")
+        url_header.addWidget(self.status_badge, 0, Qt.AlignRight)
+        top_layout.addLayout(url_header)
         self.url_input = QTextEdit()
         self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...\nhttps://www.youtube.com/watch?v=...')
         self.url_input.setFixedHeight(80) # 約3〜4行分の高さ
