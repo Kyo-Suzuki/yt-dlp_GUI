@@ -294,9 +294,10 @@ class DownloadWorker(QThread):
     phase_changed = Signal(str)
     video_index_changed = Signal(int, int) # index, total
 
-    def __init__(self, cmd):
+    def __init__(self, cmd, is_audio_only=False):
         super().__init__()
         self.cmd = cmd
+        self.is_audio_only = is_audio_only
         self.process = None
         self.is_running = True
         self.is_duplicate = False
@@ -310,7 +311,10 @@ class DownloadWorker(QThread):
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
             )
             
+            # ダウンロード予定のフェーズを管理するキュー
+            phase_queue = []
             phase = '準備中'
+            
             for line in self.process.stdout:
                 if not self.is_running:
                     break
@@ -318,9 +322,22 @@ class DownloadWorker(QThread):
                 if not line:
                     continue
 
-                # 重複チェック
+                # ダウンロード形式の解析 (DASH等の複数ストリーム対応)
+                if 'Downloading 1 format(s):' in line:
+                    fmt_part = line.split(':')[-1].strip()
+                    if '+' in fmt_part:
+                        # 映像+音声のセット (通常は映像が先)
+                        phase_queue = ['映像をダウンロード中', '音声をダウンロード中']
+                    elif '--extract-audio' in ' '.join(self.cmd) or '-x' in ' '.join(self.cmd):
+                        phase_queue = ['音声をダウンロード中']
+                    else:
+                        phase_queue = []
+
+                # 重複チェック (スキップ時もキューを消化)
                 if 'has already been downloaded' in line:
                     self.is_duplicate = True
+                    if phase_queue:
+                        phase = phase_queue.pop(0)
 
                 # 動画の順番情報を解析
                 if '[download] Downloading' in line:
@@ -332,13 +349,20 @@ class DownloadWorker(QThread):
 
                 # フェーズ判定
                 if '[download] Destination:' in line:
-                    name = line.split('Destination:')[-1].strip().lower()
-                    if any(x in name for x in ['.mp4', '.webm', '.m4v', 'video']):
-                        phase = '映像をダウンロード中'
-                    elif any(x in name for x in ['.m4a', '.mp3', '.opus', 'audio']):
-                        phase = '音声をダウンロード中'
+                    if phase_queue:
+                        phase = phase_queue.pop(0)
                     else:
-                        phase = 'ダウンロード中'
+                        name = line.split('Destination:')[-1].strip().lower()
+                        audio_exts = ['.m4a', '.mp3', '.opus', '.flac', '.wav', '.aac', 'audio']
+                        video_exts = ['.mp4', '.mkv', '.webm', '.m4v', '.flv', 'video']
+                        
+                        if (getattr(self, 'is_audio_only', False) or 
+                            any(x in name for x in audio_exts)):
+                            phase = '音声をダウンロード中'
+                        elif any(x in name for x in video_exts):
+                            phase = '映像をダウンロード中'
+                        else:
+                            phase = 'ダウンロード中'
                     self.phase_changed.emit(phase)
 
                 if '[ffmpeg]' in line or 'Merging' in line:
