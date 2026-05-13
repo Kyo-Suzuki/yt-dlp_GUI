@@ -912,9 +912,10 @@ class YtDlpGUI(QMainWindow):
         # UI状態更新
         self.prog_bar.setValue(0)
         self.pct_label.setText('0%')
-        self.total_prog_bar.setValue(0)
-        self.total_pct_label.setText('0%')
-        self.total_phase_label.setText('準備中')
+        if self.current_download_idx == 0:
+            self.total_prog_bar.setValue(0)
+            self.total_pct_label.setText('0%')
+            self.total_phase_label.setText('準備中')
         
         # 本数表示の更新
         self.current_video_idx = self.current_download_idx + 1
