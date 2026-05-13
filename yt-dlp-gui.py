@@ -1063,11 +1063,7 @@ class YtDlpGUI(QMainWindow):
         self.pct_label.setText(f'{pct:.1f}%')
         self.pct_label.setStyleSheet("font-size: 28px; font-weight: bold;") # フォントサイズを戻す
         
-        prefix = ""
-        if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
-            prefix = f"[{self.current_video_idx}/{self.total_videos}] "
-            
-        self.phase_label.setText(f"{prefix}{phase}")
+        self.phase_label.setText(phase)
         if size: self.size_label.setText(f'サイズ: {fix_unit(size)}')
         if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
         if eta: self.eta_label.setText(f'残り: {eta}')
@@ -1076,7 +1072,12 @@ class YtDlpGUI(QMainWindow):
     def _on_total_progress(self, pct, phase):
         self.total_prog_bar.setValue(int(pct))
         self.total_pct_label.setText(f'{pct:.1f}%')
-        self.total_phase_label.setText(phase)
+        
+        prefix = ""
+        if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
+            prefix = f"[{self.current_video_idx}/{self.total_videos}] "
+            
+        self.total_phase_label.setText(f"{prefix}{phase}")
 
     @Slot(int, bool)
     def _on_finished(self, rc, is_duplicate):
