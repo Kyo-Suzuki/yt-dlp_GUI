@@ -291,13 +291,16 @@ class DownloadWorker(QThread):
     progress = Signal(float, str, str, str, str)  # pct, size, speed, eta, phase
     log = Signal(str)
     finished = Signal(int, bool)  # rc, is_duplicate
+    total_progress = Signal(float, str) # total_pct, total_phase
     phase_changed = Signal(str)
     video_index_changed = Signal(int, int) # index, total
 
-    def __init__(self, cmd, is_audio_only=False):
+    def __init__(self, cmd, is_audio_only=False, vbr=None, abr=None):
         super().__init__()
         self.cmd = cmd
         self.is_audio_only = is_audio_only
+        self.vbr = vbr
+        self.abr = abr
         self.process = None
         self.is_running = True
         self.is_duplicate = False
@@ -365,9 +368,15 @@ class DownloadWorker(QThread):
                             phase = 'ダウンロード中'
                     self.phase_changed.emit(phase)
 
+                # 全体進捗の計算
+                total_pct = self._calculate_total_progress(line, phase)
+                if total_pct is not None:
+                    self.total_progress.emit(total_pct, phase)
+
                 if '[ffmpeg]' in line or 'Merging' in line:
                     phase = '変換・マージ中 (ffmpeg)'
                     self.progress.emit(100, '', '', '', phase)
+                    self.total_progress.emit(95.0, phase) # マージ開始時は95%とする
 
                 parsed = self._parse_progress(line)
                 if parsed:
@@ -378,10 +387,38 @@ class DownloadWorker(QThread):
 
             if self.process:
                 self.process.wait()
+                self.total_progress.emit(100.0, '完了')
                 self.finished.emit(self.process.returncode, self.is_duplicate)
         except Exception as e:
             self.log.emit(f'エラー: {e}')
             self.finished.emit(-1, False)
+
+    def _calculate_total_progress(self, line, phase):
+        # 比率の計算
+        v_bitrate = float(self.vbr) if self.vbr and str(self.vbr) != 'NA' else 8000
+        a_bitrate = float(self.abr) if self.abr and str(self.abr) != 'NA' else 2000
+        
+        # マージに5%を割り当てる
+        total_weight = v_bitrate + a_bitrate
+        v_w = (v_bitrate / total_weight) * 95.0
+        a_w = (a_bitrate / total_weight) * 95.0
+        m_w = 5.0
+
+        m = re.search(r'\[download\]\s+([\d.]+)%', line)
+        if not m:
+            return None
+        
+        current_pct = float(m.group(1))
+        
+        if phase == '映像をダウンロード中':
+            return (current_pct / 100.0) * v_w
+        elif phase == '音声をダウンロード中':
+            # 映像が既にある（またはダウンロード済み）と仮定して加算
+            return v_w + (current_pct / 100.0) * a_w
+        elif 'マージ' in phase or '変換' in phase:
+            return 95.0 + (current_pct / 100.0) * m_w
+            
+        return None
 
     def stop(self):
         self.is_running = False
@@ -445,6 +482,7 @@ class YtDlpGUI(QMainWindow):
         self.download_queue = []
         self.current_download_idx = 0
         self.ytdlp_bin = 'yt-dlp' # デフォルト
+        self.metadata_cache = {} # URLごとの解析結果を保存
         
         self._build_ui()
         self._check_ytdlp()
@@ -623,6 +661,24 @@ class YtDlpGUI(QMainWindow):
             l.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
             info_layout.addWidget(l)
         prog_layout.addLayout(info_layout)
+        
+        # --- 全体進捗 ---
+        prog_layout.addWidget(self._create_section_title('全体進捗'))
+        total_header = QHBoxLayout()
+        self.total_pct_label = QLabel('0%')
+        self.total_pct_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #2563EB;")
+        self.total_phase_label = QLabel('待機中')
+        self.total_phase_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        total_header.addWidget(self.total_pct_label)
+        total_header.addStretch()
+        total_header.addWidget(self.total_phase_label)
+        prog_layout.addLayout(total_header)
+
+        self.total_prog_bar = QProgressBar()
+        self.total_prog_bar.setFixedHeight(6) # 少し細めに
+        self.total_prog_bar.setStyleSheet(f"QProgressBar::chunk {{ background-color: {COLORS['success']}; }}")
+        prog_layout.addWidget(self.total_prog_bar)
+
         top_layout.addWidget(self.prog_card)
 
         # 中止ボタン (アクションボタンの下に配置)
@@ -766,6 +822,9 @@ class YtDlpGUI(QMainWindow):
         self.meta_worker.start()
 
     def _on_metadata_fetched_batch(self, data):
+        url = self.analysis_queue[self.current_analysis_idx]
+        self.metadata_cache[url] = data # キャッシュに保存
+        
         self._append_log(f"✓ 解析完了")
         self._append_log(f"タイトル: {data['title']}")
         self._append_log(f"再生時間: {data.get('duration_str', '不明')}")
@@ -852,12 +911,20 @@ class YtDlpGUI(QMainWindow):
         # UI状態更新
         self.prog_bar.setValue(0)
         self.pct_label.setText('0%')
+        self.total_prog_bar.setValue(0)
+        self.total_pct_label.setText('0%')
+        self.total_phase_label.setText('準備中')
         
         # 本数表示の更新
         self.current_video_idx = self.current_download_idx + 1
         self.total_videos = len(self.download_queue)
         prefix = f"[{self.current_video_idx}/{self.total_videos}] "
         
+        # メタデータ取得 (ビットレート比率用)
+        m_data = self.metadata_cache.get(url, {})
+        vbr = m_data.get('vbr')
+        abr = m_data.get('abr')
+
         # 実行コマンド構築
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         cmd = [
@@ -870,7 +937,9 @@ class YtDlpGUI(QMainWindow):
             url
         ]
         
+        is_audio_only = False
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
+            is_audio_only = True
             if ext != 'ソース形式':
                 cmd.extend(['--extract-audio', '--audio-format', ext])
             else:
@@ -887,8 +956,9 @@ class YtDlpGUI(QMainWindow):
         self._set_status(f'{prefix}ダウンロード中', COLORS['warning'])
         
         self.start_time = time.time()
-        self.worker = DownloadWorker(cmd)
+        self.worker = DownloadWorker(cmd, is_audio_only=is_audio_only, vbr=vbr, abr=abr)
         self.worker.progress.connect(self._on_progress)
+        self.worker.total_progress.connect(self._on_total_progress)
         self.worker.log.connect(self._append_log)
         self.worker.phase_changed.connect(lambda p: self.phase_label.setText(p))
         self.worker.finished.connect(self._on_finished)
@@ -996,6 +1066,12 @@ class YtDlpGUI(QMainWindow):
         if size: self.size_label.setText(f'サイズ: {fix_unit(size)}')
         if speed: self.speed_label.setText(f'速度: {fix_unit(speed)}')
         if eta: self.eta_label.setText(f'残り: {eta}')
+
+    @Slot(float, str)
+    def _on_total_progress(self, pct, phase):
+        self.total_prog_bar.setValue(int(pct))
+        self.total_pct_label.setText(f'{pct:.1f}%')
+        self.total_phase_label.setText(phase)
 
     @Slot(int, bool)
     def _on_finished(self, rc, is_duplicate):
