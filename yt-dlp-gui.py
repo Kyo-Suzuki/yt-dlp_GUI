@@ -804,6 +804,7 @@ class YtDlpGUI(QMainWindow):
             self.analyze_btn.setEnabled(True)
             self.analyze_btn.setText("動画を分析する")
             self.dl_btn.setEnabled(True)
+            self.stop_btn.setEnabled(False) # 中止ボタンを無効化
             self._set_status('準備完了', COLORS['success'])
             return
 
@@ -814,6 +815,7 @@ class YtDlpGUI(QMainWindow):
         prefix = f"[{self.current_analysis_idx + 1}/{len(self.analysis_queue)}] "
         self._append_log(f"\n--- {prefix}動画を分析中... ---")
         self.analyze_btn.setText(f"分析中 {self.current_analysis_idx + 1}/{len(self.analysis_queue)}")
+        self.stop_btn.setEnabled(True) # 解析中も中止できるようにする
         self._set_status(f'分析中 {self.current_analysis_idx + 1}/{len(self.analysis_queue)}', COLORS['warning'])
 
         self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
@@ -901,6 +903,7 @@ class YtDlpGUI(QMainWindow):
             self.analyze_btn.setEnabled(True)
             self.dl_btn.setEnabled(True)
             self.dl_btn.setText('ダウンロード開始')
+            self.stop_btn.setEnabled(False) # 中止ボタンを無効化
             return
 
         url = self.download_queue[self.current_download_idx]
@@ -1048,10 +1051,25 @@ class YtDlpGUI(QMainWindow):
         self._set_status('解析失敗', COLORS['warning'])
 
     def _stop_download(self):
+        self.stop_btn.setEnabled(False) # 二重押し防止と無効化
+        
         if self.worker:
             self.worker.stop()
-            self._append_log('■ ユーザーにより中止されました。')
-            self._set_status('中止', COLORS['subtext'])
+        
+        if self.meta_worker:
+            # MetadataWorker に stop メソッドがない場合は、terminate 等で対応（QThread）
+            self.meta_worker.terminate()
+            self.meta_worker.wait()
+            self.meta_worker = None
+            
+        self._append_log('■ ユーザーにより中止されました。')
+        self._set_status('中止', COLORS['subtext'])
+        
+        # ボタン状態の復帰
+        self.analyze_btn.setEnabled(True)
+        self.analyze_btn.setText("動画を分析する")
+        self.dl_btn.setEnabled(True)
+        self.dl_btn.setText("ダウンロード開始")
 
     @Slot(float, str, str, str, str)
     def _on_progress(self, pct, size, speed, eta, phase):
