@@ -97,6 +97,11 @@ QPushButton#PrimaryButton:hover {{
     background-color: {COLORS['primary_hover']};
 }}
 
+QPushButton#PrimaryButton:disabled {{
+    background-color: #CBD5E0;
+    color: #94A3B8;
+}}
+
 QPushButton#SecondaryButton {{
     background-color: {COLORS['card']};
     color: {COLORS['text']};
@@ -105,6 +110,16 @@ QPushButton#SecondaryButton {{
     padding: 6px 12px;
     font-size: 12px;
     font-weight: 600;
+}}
+
+QPushButton#SecondaryButton:hover {{
+    background-color: {COLORS['input_bg']};
+}}
+
+QPushButton#SecondaryButton:disabled {{
+    background-color: #F1F5F9;
+    color: #CBD5E0;
+    border-color: #E2E8F0;
 }}
 
 QProgressBar {{
