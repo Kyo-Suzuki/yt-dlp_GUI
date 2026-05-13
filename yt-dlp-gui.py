@@ -334,6 +334,7 @@ class DownloadWorker(QThread):
             # ダウンロード予定のフェーズを管理するキュー
             phase_queue = []
             phase = '準備中'
+            playlist_info = None # (current, total)
             
             for line in self.process.stdout:
                 if not self.is_running:
@@ -385,12 +386,27 @@ class DownloadWorker(QThread):
                             phase = 'ダウンロード中'
                     self.phase_changed.emit(phase)
 
+                # プレイリスト情報の検知
+                pm = re.search(r'\[download\] Downloading item (\d+) of (\d+)', line)
+                if pm:
+                    playlist_info = (int(pm.group(1)), int(pm.group(2)))
+
                 # 全体進捗の計算
                 item_pct = self._calculate_total_progress(line, phase)
                 if item_pct is not None:
                     # 全本数の中での進捗率に変換
-                    overall_pct = ((self.item_index - 1) * 100.0 + item_pct) / self.total_items
-                    self.total_progress.emit(overall_pct, phase)
+                    # プレイリストの場合はさらにその中で按分する
+                    if playlist_info:
+                        curr, total = playlist_info
+                        # このアイテム(URL)の重みをプレイリスト内で分割
+                        sub_pct = ((curr - 1) * 100.0 + item_pct) / total
+                        overall_pct = ((self.item_index - 1) * 100.0 + sub_pct) / self.total_items
+                        phase_display = f"{phase} ({curr}/{total})"
+                    else:
+                        overall_pct = ((self.item_index - 1) * 100.0 + item_pct) / self.total_items
+                        phase_display = phase
+                        
+                    self.total_progress.emit(overall_pct, phase_display)
 
                 if '[ffmpeg]' in line or 'Merging' in line:
                     phase = '変換・マージ中 (ffmpeg)'
@@ -1111,6 +1127,13 @@ class YtDlpGUI(QMainWindow):
             
         # 完了時以外は本数のみ表示
         text = prefix
+        
+        # プレイリスト情報 (x/y) が phase に含まれていれば抽出して付加
+        import re
+        pm = re.search(r'\((\d+/\d+)\)', phase)
+        if pm:
+            text = f"{prefix} ({pm.group(1)})"
+            
         if phase == '完了':
             text = f"{prefix} 完了"
             
