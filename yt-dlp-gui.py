@@ -9,7 +9,8 @@ import uuid
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
-    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox
+    QProgressBar, QTextEdit, QFileDialog, QFrame, QScrollArea, QComboBox,
+    QCheckBox
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSettings
 from PySide6.QtGui import QFont, QIcon, QColor, QPalette
@@ -614,11 +615,16 @@ class YtDlpGUI(QMainWindow):
         url_header.addWidget(self.status_badge, 0, Qt.AlignRight)
         top_layout.addLayout(url_header)
         self.url_input = QTextEdit()
-        self.url_input.setPlaceholderText('https://www.youtube.com/watch?v=...\nhttps://www.youtube.com/watch?v=...')
+        self.url_input.setPlaceholderText('ここにURLを貼り付け (複数行可)...')
         self.url_input.setFixedHeight(80) # 約3〜4行分の高さ
         self.url_input.setObjectName('UrlInput')
         self.url_input.textChanged.connect(self._reset_confirmation) # 変更でリセット
         top_layout.addWidget(self.url_input)
+        
+        # --- 追加オプション ---
+        self.single_video_cb = QCheckBox('常にこの動画のみダウンロード (プレイリストを除外)')
+        self.single_video_cb.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        top_layout.addWidget(self.single_video_cb)
 
         # 品質設定 (タイル型)
         top_layout.addWidget(self._create_section_title('品質設定'))
@@ -683,7 +689,7 @@ class YtDlpGUI(QMainWindow):
         s_v = QVBoxLayout()
         s_v.addWidget(self._create_section_title('保存先フォルダ'))
         path_layout = QHBoxLayout()
-        saved_path = self.settings.value('download_path', DEFAULT_OUTPUT)
+        saved_path = self.settings.value('download_path', os.path.join(os.path.expanduser('~'), 'Downloads'))
         self.path_input = QLineEdit(saved_path)
         self.path_input.setReadOnly(True)
         
@@ -975,6 +981,32 @@ class YtDlpGUI(QMainWindow):
         self.download_queue = urls
         self.current_download_idx = 0
         
+        # プレイリストURLが含まれているかチェック
+        has_playlist = any('list=' in u for u in urls)
+        self.download_playlist_mode = 'playlist' # デフォルト
+        
+        # チェックボックスがONなら強制的に単体モード
+        if self.single_video_cb.isChecked():
+            self.download_playlist_mode = 'single'
+        elif has_playlist:
+            from PySide6.QtWidgets import QMessageBox
+            msg = QMessageBox(self)
+            msg.setWindowTitle("プレイリスト検知")
+            msg.setText("プレイリストのURLが含まれています。")
+            msg.setInformativeText("プレイリスト全体をダウンロードしますか？\nそれともこの動画単体のみをダウンロードしますか？")
+            
+            btn_playlist = msg.addButton("プレイリストとしてダウンロード", QMessageBox.AcceptRole)
+            btn_single = msg.addButton("この動画のみダウンロード", QMessageBox.ActionRole)
+            btn_cancel = msg.addButton("キャンセル", QMessageBox.RejectRole)
+            
+            msg.setDefaultButton(btn_playlist)
+            msg.exec()
+            
+            if msg.clickedButton() == btn_cancel:
+                return
+            if msg.clickedButton() == btn_single:
+                self.download_playlist_mode = 'single'
+        
         self._append_log(f'\n▶ ダウンロードを開始します (全{len(urls)}件)')
         self._execute_actual_download()
 
@@ -1025,6 +1057,9 @@ class YtDlpGUI(QMainWindow):
             '-o', tmpl,
             url
         ]
+        
+        if getattr(self, 'download_playlist_mode', 'playlist') == 'single':
+            cmd.insert(1, '--no-playlist')
         
         is_audio_only = False
         if 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val:
