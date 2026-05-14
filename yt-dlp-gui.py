@@ -546,7 +546,7 @@ class YtDlpGUI(QMainWindow):
 
         self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
         self.setWindowIcon(QIcon(resource_path('icon/icon.ico')))
-        self.resize(720, 870)
+        self.resize(720, 900)
         self.setStyleSheet(STYLE_SHEET)
         
         # config.ini に保存する設定に変更（実行ファイルと同じ階層）
