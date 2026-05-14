@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 import json
+import uuid
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton, QButtonGroup,
@@ -12,6 +13,15 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSettings
 from PySide6.QtGui import QFont, QIcon, QColor, QPalette
+import ctypes
+from ctypes import wintypes
+
+# Windows タスクバー進捗用の定数と構造体
+TBPF_NOPROGRESS = 0x0
+TBPF_INDETERMINATE = 0x1
+TBPF_NORMAL = 0x2
+TBPF_ERROR = 0x4
+TBPF_PAUSED = 0x8
 
 # --- デザイン設定 ---
 COLORS = {
@@ -532,6 +542,20 @@ class YtDlpGUI(QMainWindow):
         self.ytdlp_bin = 'yt-dlp' # デフォルト
         self.metadata_cache = {} # URLごとの解析結果を保存
         
+        # Windows タスクバー連携の初期化
+        self._taskbar_list = None
+        if sys.platform == 'win32':
+            try:
+                self._taskbar_list = ctypes.windll.ole32.CoCreateInstance(
+                    ctypes.byref(ctypes.wintypes.GUID.from_string("{56FDF344-FD6D-11d0-958A-006097C9A090}")), # CLSID_TaskbarList
+                    None, 1,
+                    ctypes.byref(ctypes.wintypes.GUID.from_string("{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}")), # IID_ITaskbarList3
+                )
+                # 簡易的な実装のため ctypes.pythonapi 等を使わず直接呼び出せるよう初期化
+                # (実際には VTable 経由だが、ここではシンプルに保持)
+                pass
+            except: pass
+
         self._build_ui()
         self._check_ytdlp()
         self._auto_paste_url()
@@ -949,6 +973,7 @@ class YtDlpGUI(QMainWindow):
             self.dl_btn.setEnabled(True)
             self.dl_btn.setText('ダウンロード開始')
             self.stop_btn.setEnabled(False) # 中止ボタンを無効化
+            self._set_taskbar_progress(0, 0, TBPF_NOPROGRESS) # タスクバー進捗を消去
             return
 
         url = self.download_queue[self.current_download_idx]
@@ -1109,6 +1134,7 @@ class YtDlpGUI(QMainWindow):
             
         self._append_log('■ ユーザーにより中止されました。')
         self._set_status('中止', COLORS['subtext'])
+        self._set_taskbar_progress(0, 0, TBPF_NOPROGRESS) # タスクバー進捗を消去
         
         # ボタン状態の復帰
         self.analyze_btn.setEnabled(True)
@@ -1135,6 +1161,9 @@ class YtDlpGUI(QMainWindow):
     def _on_total_progress(self, pct, phase):
         self.total_prog_bar.setValue(int(pct))
         self.total_pct_label.setText(f'{pct:.1f}%')
+        
+        # タスクバー進捗の更新
+        self._set_taskbar_progress(int(pct), 100)
         
         # 全体残り時間の計算
         if pct > 0:
@@ -1174,6 +1203,56 @@ class YtDlpGUI(QMainWindow):
             
         self.total_phase_label.setText(text)
 
+    def _set_taskbar_progress(self, value, total, state=TBPF_NORMAL):
+        """Windowsタスクバーの進捗表示を更新"""
+        if sys.platform != 'win32': return
+        try:
+            hwnd = int(self.winId())
+            from ctypes import POINTER, c_void_p, HRESULT, WINFUNCTYPE
+            from ctypes.wintypes import HWND, UINT
+            import ctypes
+            
+            # 初期化がまだなら ITaskbarList3 インスタンスを生成
+            if getattr(self, '_tbl_ptr', None) is None:
+                ctypes.windll.ole32.CoInitialize(None)
+                
+                # UUIDモジュールを使用してバイト列を正しく生成 (Little Endian)
+                import uuid
+                CLSID_TaskbarList = uuid.UUID('{56FDF344-FD6D-11d0-958A-006097C9A090}')
+                IID_ITaskbarList3 = uuid.UUID('{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}')
+                
+                clsid_bytes = CLSID_TaskbarList.bytes_le
+                iid_bytes = IID_ITaskbarList3.bytes_le
+                
+                addr = c_void_p()
+                hr = ctypes.windll.ole32.CoCreateInstance(
+                    (ctypes.c_char * 16).from_buffer_copy(clsid_bytes),
+                    None, 1,
+                    (ctypes.c_char * 16).from_buffer_copy(iid_bytes),
+                    ctypes.byref(addr)
+                )
+                
+                if hr == 0:
+                    self._tbl_ptr = addr
+                    vtable = ctypes.cast(addr, POINTER(POINTER(c_void_p)))[0]
+                    # HrInit は VTable の 3番目 (0-indexed)
+                    init_func = WINFUNCTYPE(HRESULT, c_void_p)(vtable[3])
+                    init_func(addr)
+                else:
+                    self._tbl_ptr = False # 生成失敗
+            
+            # インスタンスがあれば呼び出す
+            if self._tbl_ptr:
+                vtable = ctypes.cast(self._tbl_ptr, POINTER(POINTER(c_void_p)))[0]
+                # SetProgressState は VTable の 10番目
+                set_state = WINFUNCTYPE(HRESULT, c_void_p, HWND, UINT)(vtable[10])
+                set_state(self._tbl_ptr, hwnd, state)
+                # SetProgressValue は VTable の 9番目
+                set_value = WINFUNCTYPE(HRESULT, c_void_p, HWND, ctypes.c_uint64, ctypes.c_uint64)(vtable[9])
+                set_value(self._tbl_ptr, hwnd, value, total)
+        except Exception as e:
+            pass
+
     @Slot(int, bool)
     def _on_finished(self, rc, is_duplicate):
         if rc == 0:
@@ -1192,6 +1271,7 @@ class YtDlpGUI(QMainWindow):
         else:
             self._append_log(f'✗ エラーが発生しました (コード: {rc})')
             self.phase_label.setText("エラー")
+            self._set_taskbar_progress(0, 0, TBPF_ERROR) # タスクバーを赤色（エラー）に
             # エラーでも次の動画へ進む
             self.current_download_idx += 1
             self._execute_actual_download()
