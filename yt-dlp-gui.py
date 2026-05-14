@@ -364,7 +364,10 @@ class DownloadWorker(QThread):
                 if '[download] Downloading' in line:
                     m = re.search(r'(?:video|item)\s+(\d+)\s+of\s+(\d+)', line)
                     if m:
-                        self.video_index_changed.emit(int(m.group(1)), int(m.group(2)))
+                        curr = int(m.group(1))
+                        total = int(m.group(2))
+                        self.video_index_changed.emit(curr, total)
+                        playlist_info = (curr, total) # プレイリスト情報を更新
                     self.log.emit(line)
                     continue
 
@@ -386,10 +389,6 @@ class DownloadWorker(QThread):
                             phase = 'ダウンロード中'
                     self.phase_changed.emit(phase)
 
-                # プレイリスト情報の検知
-                pm = re.search(r'\[download\] Downloading item (\d+) of (\d+)', line)
-                if pm:
-                    playlist_info = (int(pm.group(1)), int(pm.group(2)))
 
                 # 全体進捗の計算
                 item_pct = self._calculate_total_progress(line, phase)
@@ -412,8 +411,17 @@ class DownloadWorker(QThread):
                     phase = '変換・マージ中 (ffmpeg)'
                     self.progress.emit(100, '', '', '', phase)
                     # マージ開始時 (95%) を全体進捗に反映
-                    overall_pct = ((self.item_index - 1) * 100.0 + 95.0) / self.total_items
-                    self.total_progress.emit(overall_pct, phase)
+                    item_merge_pct = 95.0
+                    if playlist_info:
+                        curr, total = playlist_info
+                        sub_pct = ((curr - 1) * 100.0 + item_merge_pct) / total
+                        overall_pct = ((self.item_index - 1) * 100.0 + sub_pct) / self.total_items
+                        phase_display = f"{phase} ({curr}/{total})"
+                    else:
+                        overall_pct = ((self.item_index - 1) * 100.0 + item_merge_pct) / self.total_items
+                        phase_display = phase
+                    
+                    self.total_progress.emit(overall_pct, phase_display)
 
                 parsed = self._parse_progress(line)
                 if parsed:
@@ -1123,17 +1131,18 @@ class YtDlpGUI(QMainWindow):
         
         prefix = ""
         if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
-            prefix = f"[{self.current_video_idx}/{self.total_videos}]"
+            url_part = f"[{self.current_video_idx}/{self.total_videos}]"
             
+            # プレイリスト情報 (x/y) が phase に含まれていれば抽出して付加
+            import re
+            pm = re.search(r'\((\d+/\d+)\)', phase)
+            if pm:
+                prefix = f"(プレイリスト:{pm.group(1)}) {url_part}"
+            else:
+                prefix = url_part
+        
         # 完了時以外は本数のみ表示
         text = prefix
-        
-        # プレイリスト情報 (x/y) が phase に含まれていれば抽出して付加
-        import re
-        pm = re.search(r'\((\d+/\d+)\)', phase)
-        if pm:
-            text = f"{prefix} ({pm.group(1)})"
-            
         if phase == '完了':
             text = f"{prefix} 完了"
             
