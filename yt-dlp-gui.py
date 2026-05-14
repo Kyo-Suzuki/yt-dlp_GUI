@@ -522,6 +522,7 @@ class YtDlpGUI(QMainWindow):
         self.settings = QSettings(config_path, QSettings.IniFormat)
         
         self.start_time = 0
+        self.session_start_time = 0 # 全体の開始時間
         self.worker = None
         self.meta_worker = None
         self.analysis_queue = []
@@ -706,9 +707,14 @@ class YtDlpGUI(QMainWindow):
         total_header = QHBoxLayout()
         self.total_pct_label = QLabel('0%')
         self.total_pct_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #2563EB;")
+        self.total_eta_label = QLabel('予測残り時間: -')
+        self.total_eta_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
         self.total_phase_label = QLabel('待機中')
         self.total_phase_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        
         total_header.addWidget(self.total_pct_label)
+        total_header.addSpacing(10)
+        total_header.addWidget(self.total_eta_label)
         total_header.addStretch()
         total_header.addWidget(self.total_phase_label)
         prog_layout.addLayout(total_header)
@@ -929,6 +935,7 @@ class YtDlpGUI(QMainWindow):
         
         self.download_queue = urls
         self.current_download_idx = 0
+        self.session_start_time = time.time() # 全体の開始時刻を記録
         
         self._append_log(f'\n▶ ダウンロードを開始します (全{len(urls)}件)')
         self._execute_actual_download()
@@ -1128,6 +1135,25 @@ class YtDlpGUI(QMainWindow):
     def _on_total_progress(self, pct, phase):
         self.total_prog_bar.setValue(int(pct))
         self.total_pct_label.setText(f'{pct:.1f}%')
+        
+        # 全体残り時間の計算
+        if pct > 0:
+            elapsed = time.time() - self.session_start_time
+            total_est = elapsed / (pct / 100.0)
+            remaining = total_est - elapsed
+            
+            if remaining > 3600:
+                h = int(remaining // 3600)
+                m = int((remaining % 3600) // 60)
+                s = int(remaining % 60)
+                eta_str = f"予測残り時間: {h:02}:{m:02}:{s:02}"
+            else:
+                m = int(remaining // 60)
+                s = int(remaining % 60)
+                eta_str = f"予測残り時間: {m:02}:{s:02}"
+            self.total_eta_label.setText(eta_str)
+        else:
+            self.total_eta_label.setText("予測残り時間: -")
         
         prefix = ""
         if hasattr(self, 'current_video_idx') and hasattr(self, 'total_videos'):
