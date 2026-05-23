@@ -246,11 +246,12 @@ class MetadataWorker(QThread):
     finished = Signal(dict)
     error = Signal(str)
 
-    def __init__(self, bin_path, url, fmt):
+    def __init__(self, bin_path, url, fmt, browser=None):
         super().__init__()
         self.bin_path = bin_path
         self.url = url
         self.fmt = fmt
+        self.browser = browser
 
     def run(self):
         try:
@@ -261,8 +262,12 @@ class MetadataWorker(QThread):
                 '--no-playlist',
                 '--add-header', 'Origin:https://www.bilibili.com',
                 '-f', self.fmt,
-                self.url
             ]
+            
+            if self.browser:
+                cmd.extend(['--cookies-from-browser', self.browser])
+            
+            cmd.append(self.url)
             
             process = subprocess.run(
                 cmd, capture_output=True, text=True, 
@@ -622,9 +627,20 @@ class YtDlpGUI(QMainWindow):
         top_layout.addWidget(self.url_input)
         
         # --- 追加オプション ---
+        options_layout = QHBoxLayout()
         self.single_video_cb = QCheckBox('常にこの動画のみダウンロード (プレイリストを除外)')
         self.single_video_cb.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
-        top_layout.addWidget(self.single_video_cb)
+        
+        self.load_cookies_cb = QCheckBox('FirefoxのCookieを読み込む (要ログイン動画など)')
+        self.load_cookies_cb.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        # 設定から読み込み
+        self.load_cookies_cb.setChecked(self.settings.value('load_cookies', False, type=bool))
+        self.load_cookies_cb.toggled.connect(lambda checked: self.settings.setValue('load_cookies', checked))
+        
+        options_layout.addWidget(self.single_video_cb)
+        options_layout.addWidget(self.load_cookies_cb)
+        options_layout.addStretch()
+        top_layout.addLayout(options_layout)
 
         # 品質設定 (タイル型)
         top_layout.addWidget(self._create_section_title('品質設定'))
@@ -907,7 +923,8 @@ class YtDlpGUI(QMainWindow):
         self.stop_btn.setEnabled(True) # 解析中も中止できるようにする
         self._set_status(f'分析中 {self.current_analysis_idx + 1}/{len(self.analysis_queue)}', COLORS['warning'])
 
-        self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val)
+        browser = 'firefox' if self.load_cookies_cb.isChecked() else None
+        self.meta_worker = MetadataWorker(self.ytdlp_bin, url, fmt_val, browser=browser)
         # 解析完了時の接続を少し変更（引数を渡すため）
         self.meta_worker.finished.connect(lambda data: self._on_metadata_fetched_batch(data))
         self.meta_worker.error.connect(self._on_metadata_error_batch)
@@ -1055,8 +1072,12 @@ class YtDlpGUI(QMainWindow):
             '--no-mtime',
             '-f', fmt_val,
             '-o', tmpl,
-            url
         ]
+        
+        if self.load_cookies_cb.isChecked():
+            cmd.extend(['--cookies-from-browser', 'firefox'])
+            
+        cmd.append(url)
         
         if getattr(self, 'download_playlist_mode', 'playlist') == 'single':
             cmd.insert(1, '--no-playlist')
