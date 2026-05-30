@@ -372,6 +372,7 @@ class DownloadWorker(QThread):
             phase_queue = []
             phase = '準備中'
             playlist_info = None # (current, total)
+            last_destination = None # リトライ時の重複カウント防止用
             
             for line in self.process.stdout:
                 if not self.is_running:
@@ -410,20 +411,24 @@ class DownloadWorker(QThread):
 
                 # フェーズ判定
                 if '[download] Destination:' in line:
-                    if phase_queue:
-                        phase = phase_queue.pop(0)
-                    else:
-                        name = line.split('Destination:')[-1].strip().lower()
-                        audio_exts = ['.m4a', '.mp3', '.opus', '.flac', '.wav', '.aac', 'audio']
-                        video_exts = ['.mp4', '.mkv', '.webm', '.m4v', '.flv', 'video']
-                        
-                        if (getattr(self, 'is_audio_only', False) or 
-                            any(x in name for x in audio_exts)):
-                            phase = '音声をダウンロード中'
-                        elif any(x in name for x in video_exts):
-                            phase = '映像をダウンロード中'
+                    dest = line.split('Destination:')[-1].strip()
+                    # 同じファイル名（リトライ）の場合はフェーズを進めない
+                    if dest != last_destination:
+                        last_destination = dest
+                        if phase_queue:
+                            phase = phase_queue.pop(0)
                         else:
-                            phase = 'ダウンロード中'
+                            name = dest.lower()
+                            audio_exts = ['.m4a', '.mp3', '.opus', '.flac', '.wav', '.aac', 'audio']
+                            video_exts = ['.mp4', '.mkv', '.webm', '.m4v', '.flv', 'video']
+                            
+                            if (getattr(self, 'is_audio_only', False) or 
+                                any(x in name for x in audio_exts)):
+                                phase = '音声をダウンロード中'
+                            elif any(x in name for x in video_exts):
+                                phase = '映像をダウンロード中'
+                            else:
+                                phase = 'ダウンロード中'
                     self.phase_changed.emit(phase)
 
 
