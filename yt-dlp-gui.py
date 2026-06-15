@@ -1124,7 +1124,7 @@ class YtDlpGUI(QMainWindow):
         if self.limit_cb.isChecked() and self.limit_input.text().strip():
             limit_val = self.limit_input.text().strip()
             if limit_val.isdigit() and int(limit_val) > 0:
-                cmd.extend(['--ratelimit', f'{limit_val}K'])
+                cmd.extend(['--limit-rate', f'{limit_val}K'])
                 self._append_log(f'ℹ 速度制限を適用中: {limit_val} KB/s')
 
         cmd.append(url)
