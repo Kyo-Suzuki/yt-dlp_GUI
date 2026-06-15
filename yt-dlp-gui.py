@@ -558,7 +558,10 @@ class YtDlpGUI(QMainWindow):
         self.setWindowIcon(QIcon(resource_path('icon/icon.ico')))
         self.resize(720, 960)
         self.setStyleSheet(STYLE_SHEET)
-        
+
+        # 画面中央に配置
+        self._center_window()
+
         # config.ini に保存する設定に変更（実行ファイルと同じ階層）
         config_path = app_path('config.ini')
         self.settings = QSettings(config_path, QSettings.IniFormat)
@@ -590,6 +593,13 @@ class YtDlpGUI(QMainWindow):
         self._build_ui()
         self._check_ytdlp()
         self._auto_paste_url()
+
+    def _center_window(self):
+        """ウィンドウを画面中央に配置"""
+        qr = self.frameGeometry()
+        cp = QApplication.primaryScreen().availableGeometry().center()
+        qr.moveCenter(cp)
+        self.move(qr.topLeft())
 
     def _auto_paste_url(self):
         clipboard = QApplication.clipboard()
