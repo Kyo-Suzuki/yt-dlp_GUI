@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QCheckBox
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSettings
-from PySide6.QtGui import QFont, QIcon, QColor, QPalette
+from PySide6.QtGui import QFont, QIcon, QColor, QPalette, QIntValidator
 import ctypes
 from ctypes import wintypes
 
@@ -200,8 +200,8 @@ QRadioButton#SelectTile {{
     background-color: {COLORS['card']};
     border: 1px solid {COLORS['border']};
     border-radius: 10px;
-    padding: 10px 14px;
-    min-height: 60px;
+    padding: 6px 14px;
+    min-height: 50px;
 }}
 
 /* インジケーター（〇）を完全に消し去るための設定 */
@@ -556,7 +556,7 @@ class YtDlpGUI(QMainWindow):
 
         self.setWindowTitle(f"{self.ver_info['description']} v{self.ver_info['version']}")
         self.setWindowIcon(QIcon(resource_path('icon/icon.ico')))
-        self.resize(720, 900)
+        self.resize(720, 960)
         self.setStyleSheet(STYLE_SHEET)
         
         # config.ini に保存する設定に変更（実行ファイルと同じ階層）
@@ -646,6 +646,34 @@ class YtDlpGUI(QMainWindow):
         options_layout.addWidget(self.load_cookies_cb)
         options_layout.addStretch()
         top_layout.addLayout(options_layout)
+
+        # --- 速度制限設定 ---
+        limit_layout = QHBoxLayout()
+        self.limit_cb = QCheckBox('速度制限を有効にする')
+        self.limit_cb.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        
+        self.limit_input = QLineEdit()
+        self.limit_input.setFixedWidth(80)
+        self.limit_input.setValidator(QIntValidator(1, 999999))
+        
+        limit_unit = QLabel('KB/s')
+        limit_unit.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px;")
+        
+        # 設定から読み込み
+        self.limit_cb.setChecked(self.settings.value('use_ratelimit', False, type=bool))
+        self.limit_input.setText(self.settings.value('ratelimit_value', ''))
+        self.limit_input.setEnabled(self.limit_cb.isChecked())
+        
+        # シグナル接続
+        self.limit_cb.toggled.connect(self.limit_input.setEnabled)
+        self.limit_cb.toggled.connect(lambda checked: self.settings.setValue('use_ratelimit', checked))
+        self.limit_input.textChanged.connect(lambda text: self.settings.setValue('ratelimit_value', text))
+        
+        limit_layout.addWidget(self.limit_cb)
+        limit_layout.addWidget(self.limit_input)
+        limit_layout.addWidget(limit_unit)
+        limit_layout.addStretch()
+        top_layout.addLayout(limit_layout)
 
         # 品質設定 (タイル型)
         top_layout.addWidget(self._create_section_title('品質設定'))
@@ -1082,6 +1110,13 @@ class YtDlpGUI(QMainWindow):
         if self.load_cookies_cb.isChecked():
             cmd.extend(['--cookies-from-browser', 'firefox'])
             
+        # 速度制限の適用
+        if self.limit_cb.isChecked() and self.limit_input.text().strip():
+            limit_val = self.limit_input.text().strip()
+            if limit_val.isdigit() and int(limit_val) > 0:
+                cmd.extend(['--ratelimit', f'{limit_val}K'])
+                self._append_log(f'ℹ 速度制限を適用中: {limit_val} KB/s')
+
         cmd.append(url)
         
         if getattr(self, 'download_playlist_mode', 'playlist') == 'single':
