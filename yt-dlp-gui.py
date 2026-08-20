@@ -260,9 +260,12 @@ class MetadataWorker(QThread):
                 self.bin_path,
                 '-j',
                 '--no-playlist',
-                '--add-header', 'Origin:https://www.bilibili.com',
-                '-f', self.fmt,
             ]
+            
+            if 'bilibili.com' in self.url:
+                cmd.extend(['--add-header', 'Origin:https://www.bilibili.com'])
+                
+            cmd.extend(['-f', self.fmt])
             
             if self.browser:
                 cmd.extend(['--cookies-from-browser', self.browser])
