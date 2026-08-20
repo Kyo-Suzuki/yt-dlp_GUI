@@ -323,39 +323,44 @@ class MetadataWorker(QThread):
                 h, m = divmod(m, 60)
                 d_str = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
-            # 利用可能な全音声トラックを検出・グループ化
+            # 利用可能な全音声トラックを検出・ご希望の論理トラック（DRC分離含む）にグループ化
             audio_tracks_map = {}
             formats = info.get('formats', [])
             for f in formats:
                 if f.get('acodec') != 'none' and f.get('vcodec') == 'none':
-                    lang = f.get('language') or 'unknown'
+                    lang = f.get('language') or ''
                     note = f.get('format_note') or ''
                     
-                    # ベースノートを作成（'-drc', '-0', '-1', 'low', 'medium' などの枝番や品質表記を除外）
-                    base_note = note
-                    for suffix in ['-drc', '-0', '-1', 'low', 'medium']:
-                        base_note = base_note.replace(suffix, '').strip()
+                    # 1. 判定用の「合成ラベル」を作る
+                    parts = [p.strip() for p in note.split(',') if p.strip()]
+                    if parts:
+                        base_label = parts[0]
+                        if lang and not base_label.startswith('['):
+                            base_label = f"[{lang}] {base_label}"
+                            
+                        # 全体に「DRC」があるかをチェック
+                        has_drc = 'drc' in note.lower()
+                        
+                        if has_drc and "DRC" not in base_label:
+                            label = f"{base_label} DRC"
+                        else:
+                            label = base_label
+                    else:
+                        lang_fallback = lang or 'unknown'
+                        label = f"[{lang_fallback}] Audio Track"
                     
-                    track_key = (lang, base_note)
-                    if track_key not in audio_tracks_map:
-                        audio_tracks_map[track_key] = {
-                            'lang': lang,
-                            'note': base_note,
+                    # 2. ラベルをそのままグループのキーとして振り分ける
+                    if label not in audio_tracks_map:
+                        audio_tracks_map[label] = {
+                            'label': label,
                             'formats': []
                         }
-                    audio_tracks_map[track_key]['formats'].append(f)
+                    audio_tracks_map[label]['formats'].append(f)
 
             audio_tracks = []
-            for key, data in audio_tracks_map.items():
-                lang, note = key
-                parts = []
-                if lang and lang != 'unknown': parts.append(f"[{lang}]")
-                if note: parts.append(note)
-                label = " ".join(parts) if parts else "Audio Track"
+            for label, data in audio_tracks_map.items():
                 audio_tracks.append({
                     'label': label,
-                    'lang': lang,
-                    'note': note,
                     'formats': data['formats']
                 })
 
@@ -1066,9 +1071,9 @@ class YtDlpGUI(QMainWindow):
 
         # 音声トラック一覧の反映とログ出力
         tracks = data.get('audio_tracks', [])
+        self.audio_track_combo.clear()
+        self.audio_track_combo.addItem('デフォルト', None)
         if tracks:
-            self.audio_track_combo.clear()
-            self.audio_track_combo.addItem('デフォルト', None)
             for trk in tracks:
                 self.audio_track_combo.addItem(trk['label'], trk)
             self._append_log(f"検出音声トラック: {len(tracks)}件")
@@ -1176,12 +1181,7 @@ class YtDlpGUI(QMainWindow):
         if selected_track_data and isinstance(selected_track_data, dict):
             candidates = selected_track_data.get('formats', [])
             if candidates:
-                # 1. 非DRC優先
-                non_drc = [f for f in candidates if 'drc' not in str(f.get('format_id', '')).lower() and 'drc' not in str(f.get('format_note', '')).lower()]
-                if non_drc:
-                    candidates = non_drc
-                
-                # 2. 出力設定/コーデック一致（「ソース形式」以外の場合）
+                # 1. 出力設定/コーデック一致（「ソース形式」以外の場合）
                 if ext != 'ソース形式':
                     if 'm4a' in ext.lower() or 'mp4' in ext.lower():
                         codec_matched = [f for f in candidates if f.get('ext') == 'm4a' or 'mp4a' in str(f.get('acodec', ''))]
@@ -1190,8 +1190,8 @@ class YtDlpGUI(QMainWindow):
                         codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
                         if codec_matched: candidates = codec_matched
                 
-                # 3. 最高ビットレート選択
-                best_audio = max(candidates, key=lambda x: x.get('abr') or 0, default=None)
+                # 2. 最高ビットレート選択
+                best_audio = max(candidates, key=lambda x: x.get('tbr') or 0, default=None)
                 if best_audio:
                     selected_audio_fid = best_audio.get('format_id')
                     if selected_audio_fid:
