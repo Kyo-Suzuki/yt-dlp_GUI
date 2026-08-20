@@ -321,9 +321,9 @@ class MetadataWorker(QThread):
             if d:
                 m, s = divmod(int(d), 60)
                 h, m = divmod(m, 60)
-                d_str = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
+                d_str = f"{h:02d}:{m:}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
-            # 利用可能な全音声トラックを検出・ご希望の論理トラック（DRC分離含む）にグループ化
+            # 利用可能な全音声トラックを検出・括弧タグ（言語）とDRCでグループ化
             audio_tracks_map = {}
             formats = info.get('formats', [])
             for f in formats:
@@ -331,25 +331,19 @@ class MetadataWorker(QThread):
                     lang = f.get('language') or ''
                     note = f.get('format_note') or ''
                     
-                    # 1. 判定用の「合成ラベル」を作る
-                    parts = [p.strip() for p in note.split(',') if p.strip()]
-                    if parts:
-                        base_label = parts[0]
-                        if lang and not base_label.startswith('['):
-                            base_label = f"[{lang}] {base_label}"
-                            
-                        # 全体に「DRC」があるかをチェック
-                        has_drc = 'drc' in note.lower()
-                        
-                        if has_drc and "DRC" not in base_label:
-                            label = f"{base_label} DRC"
-                        else:
-                            label = base_label
-                    else:
-                        lang_fallback = lang or 'unknown'
-                        label = f"[{lang_fallback}] Audio Track"
+                    # 1. 括弧付きの言語タグ（例: [en], [ja], [ja-desc]）を抽出
+                    lang_match = re.search(r'(\[[^\]]+\])', note)
+                    lang_tag = lang_match.group(1) if lang_match else (f"[{lang}]" if lang else "[audio]")
                     
-                    # 2. ラベルをそのままグループのキーとして振り分ける
+                    # 2. DRC判定
+                    has_drc = 'drc' in note.lower()
+                    
+                    if has_drc:
+                        label = f"{lang_tag} DRC"
+                    else:
+                        label = lang_tag
+                    
+                    # 3. グループ振り分け
                     if label not in audio_tracks_map:
                         audio_tracks_map[label] = {
                             'label': label,
@@ -734,7 +728,7 @@ class YtDlpGUI(QMainWindow):
         self.audio_track_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px; margin-left: 15px;")
         
         self.audio_track_combo = QComboBox()
-        self.audio_track_combo.setMinimumWidth(320)
+        self.audio_track_combo.setMinimumWidth(160)
         self.audio_track_combo.addItem('デフォルト', None)
         self.audio_track_combo.currentIndexChanged.connect(self._reset_confirmation)
 
