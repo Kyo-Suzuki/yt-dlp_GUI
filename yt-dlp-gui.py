@@ -323,32 +323,41 @@ class MetadataWorker(QThread):
                 h, m = divmod(m, 60)
                 d_str = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
-            # 利用可能な全音声トラックを検出
-            audio_tracks = []
+            # 利用可能な全音声トラックを検出・グループ化
+            audio_tracks_map = {}
             formats = info.get('formats', [])
             for f in formats:
                 if f.get('acodec') != 'none' and f.get('vcodec') == 'none':
-                    fid = f.get('format_id')
-                    ext_f = f.get('ext')
-                    abr_f = f.get('abr')
-                    lang_f = f.get('language') or ''
-                    note_f = f.get('format_note') or ''
+                    lang = f.get('language') or 'unknown'
+                    note = f.get('format_note') or ''
                     
-                    parts = [f"ID:{fid}"]
-                    if ext_f: parts.append(ext_f)
-                    if abr_f and abr_f != 'NA': parts.append(f"{int(abr_f)}kbps")
-                    if lang_f: parts.append(f"({lang_f})")
-                    if note_f: parts.append(f"[{note_f}]")
+                    # ベースノートを作成（'-drc', '-0', '-1', 'low', 'medium' などの枝番や品質表記を除外）
+                    base_note = note
+                    for suffix in ['-drc', '-0', '-1', 'low', 'medium']:
+                        base_note = base_note.replace(suffix, '').strip()
                     
-                    label = " ".join(parts)
-                    audio_tracks.append({
-                        'id': fid,
-                        'label': label,
-                        'ext': ext_f,
-                        'abr': abr_f,
-                        'lang': lang_f,
-                        'note': note_f
-                    })
+                    track_key = (lang, base_note)
+                    if track_key not in audio_tracks_map:
+                        audio_tracks_map[track_key] = {
+                            'lang': lang,
+                            'note': base_note,
+                            'formats': []
+                        }
+                    audio_tracks_map[track_key]['formats'].append(f)
+
+            audio_tracks = []
+            for key, data in audio_tracks_map.items():
+                lang, note = key
+                parts = []
+                if lang and lang != 'unknown': parts.append(f"[{lang}]")
+                if note: parts.append(note)
+                label = " ".join(parts) if parts else "Audio Track"
+                audio_tracks.append({
+                    'label': label,
+                    'lang': lang,
+                    'note': note,
+                    'formats': data['formats']
+                })
 
             self.finished.emit({
                 'title': info.get('title', '不明'),
@@ -1061,7 +1070,7 @@ class YtDlpGUI(QMainWindow):
             self.audio_track_combo.clear()
             self.audio_track_combo.addItem('デフォルト', None)
             for trk in tracks:
-                self.audio_track_combo.addItem(trk['label'], trk['id'])
+                self.audio_track_combo.addItem(trk['label'], trk)
             self._append_log(f"検出音声トラック: {len(tracks)}件")
         
         # 合計情報
@@ -1162,13 +1171,34 @@ class YtDlpGUI(QMainWindow):
         # 実行コマンド構築
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
         # 選択された音声トラックの適用
-        selected_audio_fid = self.audio_track_combo.currentData()
+        selected_track_data = self.audio_track_combo.currentData()
         actual_fmt = fmt_val
-        if selected_audio_fid:
-            if 'bestaudio' in fmt_val:
-                actual_fmt = fmt_val.replace('bestaudio', selected_audio_fid)
-            else:
-                actual_fmt = f"{fmt_val}+{selected_audio_fid}"
+        if selected_track_data and isinstance(selected_track_data, dict):
+            candidates = selected_track_data.get('formats', [])
+            if candidates:
+                # 1. 非DRC優先
+                non_drc = [f for f in candidates if 'drc' not in str(f.get('format_id', '')).lower() and 'drc' not in str(f.get('format_note', '')).lower()]
+                if non_drc:
+                    candidates = non_drc
+                
+                # 2. 出力設定/コーデック一致（「ソース形式」以外の場合）
+                if ext != 'ソース形式':
+                    if 'm4a' in ext.lower() or 'mp4' in ext.lower():
+                        codec_matched = [f for f in candidates if f.get('ext') == 'm4a' or 'mp4a' in str(f.get('acodec', ''))]
+                        if codec_matched: candidates = codec_matched
+                    elif 'webm' in ext.lower() or 'mkv' in ext.lower() or 'opus' in ext.lower():
+                        codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
+                        if codec_matched: candidates = codec_matched
+                
+                # 3. 最高ビットレート選択
+                best_audio = max(candidates, key=lambda x: x.get('abr') or 0, default=None)
+                if best_audio:
+                    selected_audio_fid = best_audio.get('format_id')
+                    if selected_audio_fid:
+                        if 'bestaudio' in fmt_val:
+                            actual_fmt = fmt_val.replace('bestaudio', str(selected_audio_fid))
+                        else:
+                            actual_fmt = f"{fmt_val}+{selected_audio_fid}"
 
         cmd = [
             self.ytdlp_bin,
