@@ -1173,30 +1173,58 @@ class YtDlpGUI(QMainWindow):
         selected_track_data = self.audio_track_combo.currentData()
         actual_fmt = fmt_val
         if selected_track_data and isinstance(selected_track_data, dict):
-            candidates = selected_track_data.get('formats', [])
-            if candidates:
-                # 1. 出力設定/コーデック一致
-                if ext != 'ソース形式':
-                    if 'm4a' in ext.lower() or 'mp4' in ext.lower():
-                        codec_matched = [f for f in candidates if f.get('ext') == 'm4a' or 'mp4a' in str(f.get('acodec', ''))]
-                        if codec_matched: candidates = codec_matched
-                    elif 'webm' in ext.lower() or 'mkv' in ext.lower() or 'opus' in ext.lower():
-                        codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
-                        if codec_matched: candidates = codec_matched
+            # ユーザーが選択したトラックのラベル（例: "[en]" や "[ja] DRC" など）
+            selected_label = selected_track_data.get('label')
+            # 現在の動画のメタデータキャッシュから、同じラベルの音声トラック情報を探す
+            current_tracks = m_data.get('audio_tracks', [])
+            matched_track = next((t for t in current_tracks if t.get('label') == selected_label), None)
+            
+            # 合致するトラック情報がない場合は、候補なしとしてスキップ処理へ
+            candidates = matched_track.get('formats', []) if matched_track else []
+            
+            if not candidates:
+                self._append_log(f'❌ [エラー] 指定された音声トラックの候補が見つかりません。この動画をスキップして次へ進みます。')
+                self.current_download_idx += 1
+                self._execute_actual_download()
+                return
+
+            # 1. 出力設定/コーデック一致
+            if ext != 'ソース形式':
+                if 'm4a' in ext.lower() or 'mp4' in ext.lower():
+                    candidates = [f for f in candidates if f.get('ext') == 'm4a' or 'mp4a' in str(f.get('acodec', ''))]
+                elif 'webm' in ext.lower() or 'mkv' in ext.lower() or 'opus' in ext.lower():
+                    candidates = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
+            else:
+                # 「ソース形式」の場合はYouTubeのネイティブソースである webm / opus を優先
+                candidates = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
+            
+            if not candidates:
+                self._append_log(f'❌ [エラー] 指定された音声コーデック条件に一致するトラックが見つかりません。この動画をスキップして次へ進みます。')
+                self.current_download_idx += 1
+                self._execute_actual_download()
+                return
+
+            # 2. 最高ビットレート選択
+            best_audio = max(candidates, key=lambda x: x.get('tbr') or 0, default=None)
+            if not best_audio:
+                self._append_log(f'❌ [エラー] 有効な音声フォーマットIDを特定できませんでした。この動画をスキップして次へ進みます。')
+                self.current_download_idx += 1
+                self._execute_actual_download()
+                return
+
+            selected_audio_fid = best_audio.get('format_id')
+            if selected_audio_fid:
+                is_audio_only_preset = 'bestaudio' in fmt_val and 'bestvideo' not in fmt_val
+                if is_audio_only_preset:
+                    actual_fmt = str(selected_audio_fid)
                 else:
-                    # 「ソース形式」の場合はYouTubeのネイティブソースである webm / opus を優先
-                    codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
-                    if codec_matched: candidates = codec_matched
-                
-                # 2. 最高ビットレート選択
-                best_audio = max(candidates, key=lambda x: x.get('tbr') or 0, default=None)
-                if best_audio:
-                    selected_audio_fid = best_audio.get('format_id')
-                    if selected_audio_fid:
-                        if 'bestaudio' in fmt_val:
-                            actual_fmt = fmt_val.replace('bestaudio', str(selected_audio_fid))
-                        else:
-                            actual_fmt = f"{fmt_val}+{selected_audio_fid}"
+                    import re
+                    base_fmt = fmt_val
+                    if 'bestaudio' in base_fmt:
+                        base_fmt = re.sub(r'bestaudio(?:/[^+\s]*)?', str(selected_audio_fid), base_fmt)
+                    else:
+                        base_fmt = f"{base_fmt}+{selected_audio_fid}"
+                    actual_fmt = base_fmt
 
         cmd = [
             self.ytdlp_bin,
