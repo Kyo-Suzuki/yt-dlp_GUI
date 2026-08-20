@@ -734,7 +734,7 @@ class YtDlpGUI(QMainWindow):
         self.audio_track_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px; margin-left: 15px;")
         
         self.audio_track_combo = QComboBox()
-        self.audio_track_combo.setMinimumWidth(180)
+        self.audio_track_combo.setMinimumWidth(320)
         self.audio_track_combo.addItem('デフォルト', None)
         self.audio_track_combo.currentIndexChanged.connect(self._reset_confirmation)
 
@@ -1181,7 +1181,7 @@ class YtDlpGUI(QMainWindow):
         if selected_track_data and isinstance(selected_track_data, dict):
             candidates = selected_track_data.get('formats', [])
             if candidates:
-                # 1. 出力設定/コーデック一致（「ソース形式」以外の場合）
+                # 1. 出力設定/コーデック一致
                 if ext != 'ソース形式':
                     if 'm4a' in ext.lower() or 'mp4' in ext.lower():
                         codec_matched = [f for f in candidates if f.get('ext') == 'm4a' or 'mp4a' in str(f.get('acodec', ''))]
@@ -1189,6 +1189,10 @@ class YtDlpGUI(QMainWindow):
                     elif 'webm' in ext.lower() or 'mkv' in ext.lower() or 'opus' in ext.lower():
                         codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
                         if codec_matched: candidates = codec_matched
+                else:
+                    # 「ソース形式」の場合はYouTubeのネイティブソースである webm / opus を優先
+                    codec_matched = [f for f in candidates if f.get('ext') == 'webm' or 'opus' in str(f.get('acodec', ''))]
+                    if codec_matched: candidates = codec_matched
                 
                 # 2. 最高ビットレート選択
                 best_audio = max(candidates, key=lambda x: x.get('tbr') or 0, default=None)
