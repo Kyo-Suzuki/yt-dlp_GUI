@@ -260,6 +260,7 @@ class MetadataWorker(QThread):
                 self.bin_path,
                 '-j',
                 '--no-playlist',
+                '--extractor-args', 'youtube:player_client=web_embedded,default',
             ]
             
             if 'bilibili.com' in self.url:
@@ -322,6 +323,33 @@ class MetadataWorker(QThread):
                 h, m = divmod(m, 60)
                 d_str = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
+            # 利用可能な全音声トラックを検出
+            audio_tracks = []
+            formats = info.get('formats', [])
+            for f in formats:
+                if f.get('acodec') != 'none' and f.get('vcodec') == 'none':
+                    fid = f.get('format_id')
+                    ext_f = f.get('ext')
+                    abr_f = f.get('abr')
+                    lang_f = f.get('language') or ''
+                    note_f = f.get('format_note') or ''
+                    
+                    parts = [f"ID:{fid}"]
+                    if ext_f: parts.append(ext_f)
+                    if abr_f and abr_f != 'NA': parts.append(f"{int(abr_f)}kbps")
+                    if lang_f: parts.append(f"({lang_f})")
+                    if note_f: parts.append(f"[{note_f}]")
+                    
+                    label = " ".join(parts)
+                    audio_tracks.append({
+                        'id': fid,
+                        'label': label,
+                        'ext': ext_f,
+                        'abr': abr_f,
+                        'lang': lang_f,
+                        'note': note_f
+                    })
+
             self.finished.emit({
                 'title': info.get('title', '不明'),
                 'resolution': resolution,
@@ -336,7 +364,8 @@ class MetadataWorker(QThread):
                 'duration_str': d_str,
                 'asr': info.get('asr'),
                 'filesize': fs,
-                'filesize_str': size_str
+                'filesize_str': size_str,
+                'audio_tracks': audio_tracks
             })
             
         except Exception as e:
@@ -685,6 +714,18 @@ class YtDlpGUI(QMainWindow):
         limit_layout.addWidget(self.limit_cb)
         limit_layout.addWidget(self.limit_input)
         limit_layout.addWidget(limit_unit)
+
+        # 音声トラック選択 (速度制限の右に配置)
+        self.audio_track_label = QLabel('音声トラック:')
+        self.audio_track_label.setStyleSheet(f"color: {COLORS['subtext']}; font-size: 11px; margin-left: 15px;")
+        
+        self.audio_track_combo = QComboBox()
+        self.audio_track_combo.setMinimumWidth(180)
+        self.audio_track_combo.addItem('デフォルト', None)
+        self.audio_track_combo.currentIndexChanged.connect(self._reset_confirmation)
+
+        limit_layout.addWidget(self.audio_track_label)
+        limit_layout.addWidget(self.audio_track_combo)
         limit_layout.addStretch()
         top_layout.addLayout(limit_layout)
 
@@ -1013,6 +1054,15 @@ class YtDlpGUI(QMainWindow):
         elif acodec and acodec not in ('none', 'NA', 'unknown'):
             a_info = f"[{acodec}] (ビットレート情報なし)"
         self._append_log(f"音声:{a_info}")
+
+        # 音声トラック一覧の反映とログ出力
+        tracks = data.get('audio_tracks', [])
+        if tracks:
+            self.audio_track_combo.clear()
+            self.audio_track_combo.addItem('デフォルト', None)
+            for trk in tracks:
+                self.audio_track_combo.addItem(trk['label'], trk['id'])
+            self._append_log(f"検出音声トラック: {len(tracks)}件")
         
         # 合計情報
         total_bitrate = 0
@@ -1111,12 +1161,22 @@ class YtDlpGUI(QMainWindow):
 
         # 実行コマンド構築
         tmpl = os.path.join(outdir, '%(title)s.%(ext)s')
+        # 選択された音声トラックの適用
+        selected_audio_fid = self.audio_track_combo.currentData()
+        actual_fmt = fmt_val
+        if selected_audio_fid:
+            if 'bestaudio' in fmt_val:
+                actual_fmt = fmt_val.replace('bestaudio', selected_audio_fid)
+            else:
+                actual_fmt = f"{fmt_val}+{selected_audio_fid}"
+
         cmd = [
             self.ytdlp_bin,
             '--add-header', 'Origin:https://www.bilibili.com',
+            '--extractor-args', 'youtube:player_client=web_embedded,default',
             '--newline',
             '--no-mtime',
-            '-f', fmt_val,
+            '-f', actual_fmt,
             '-o', tmpl,
         ]
         
